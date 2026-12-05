@@ -442,6 +442,11 @@ class ClassicGameScreen:
                         "text-xs text-gray-400 text-center"
                     )
             self.content = ui.column().classes("screen-content items-center")
+            # Keep the dialog outside the board so incoming moves cannot close it.
+            with ui.dialog() as self.leave_dialog, ui.card():
+                ui.label("Leave this room? Leaving an active round counts as a loss.")
+                ui.button("Keep playing", on_click=self.leave_dialog.close)
+                ui.button("CONFIRM LEAVE", on_click=self._confirm_online_leave)
             ui.timer(1.0, self.poll_room, immediate=False)
 
     async def restore_session(self) -> None:
@@ -850,19 +855,16 @@ class ClassicGameScreen:
                     "REFRESH ROOM", on_click=lambda: self.update_room("refresh")
                 )
                 self.room_buttons.append(refresh)
-                with ui.dialog() as confirmation, ui.card():
-                    ui.label(
-                        "Leave this room? Leaving an active round counts as a loss."
-                    )
-                    ui.button("Keep playing", on_click=confirmation.close)
-                    leave = ui.button(
-                        "CONFIRM LEAVE", on_click=lambda: self.update_room("leave")
-                    )
-                    self.room_buttons.append(leave)
-                leave = ui.button("LEAVE ROOM", on_click=confirmation.open).props(
+                leave = ui.button("LEAVE ROOM", on_click=self.leave_dialog.open).props(
                     "flat"
                 )
                 self.room_buttons.append(leave)
+
+    async def _confirm_online_leave(self) -> None:
+        """Close the shared dialog and leave using the latest room snapshot."""
+        self.leave_dialog.close()
+        if self.room:
+            await self.update_room("leave")
 
     def _update_online_clock(self) -> None:
         """Show the server deadline using the timestamp from the latest poll."""
