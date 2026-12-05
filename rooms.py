@@ -9,6 +9,10 @@ class RoomError(Exception):
 
 
 ERROR_MESSAGES = {
+    "INVALID_SETTINGS": "Choose Classic or Blitz and a supported timer.",
+    "JOIN_LIMIT": "Too many join attempts. Wait a minute and try again.",
+    "PLAYER_BUSY": "A player already has a waiting room or active match.",
+    "REMATCH_CLOSED": "The other player left. Start a new match to keep playing.",
     "SIGN_IN_REQUIRED": "Sign in as a guest first.",
     "INVALID_ROOM_CODE": "Enter the five-digit room code.",
     "ROOM_NOT_FOUND": "Room not found or not available to this player.",
@@ -36,7 +40,7 @@ def normalize_code(code):
     return code
 
 
-def _call_room(client, function, parameters):
+def _call_rpc(client, function, parameters):
     """Refresh the session if needed, then ask Supabase to change or read a room."""
     if client is None:
         raise RoomError(ERROR_MESSAGES["SIGN_IN_REQUIRED"])
@@ -44,8 +48,8 @@ def _call_room(client, function, parameters):
         if client.auth.get_session() is None:
             raise RoomError("Your session ended. Refresh and sign in again.")
         room = client.rpc(function, parameters).execute().data
-        if not isinstance(room, dict) or not room.get("room_code"):
-            raise RoomError("Supabase did not return a room. Try Refresh Room.")
+        if isinstance(room, dict) and room.get("error"):
+            raise RoomError(ERROR_MESSAGES.get(room["error"], "Room request failed."))
         return room
     except RoomError:
         raise
@@ -60,6 +64,14 @@ def _call_room(client, function, parameters):
         raise RoomError(message) from None
 
 
+def _call_room(client, function, parameters):
+    """Expect a full room snapshot from a room action."""
+    room = _call_rpc(client, function, parameters)
+    if not isinstance(room, dict) or not room.get("room_code"):
+        raise RoomError("Supabase did not return a room. Try Refresh Room.")
+    return room
+
+
 def validate_name(name):
     """Keep display names short and nonempty."""
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 20:
@@ -67,9 +79,12 @@ def validate_name(name):
     return name.strip()
 
 
-def create_room(client, name="Player X"):
-    """Create a Classic lobby, or return the host's existing waiting lobby."""
-    return _call_room(client, "gg_create_room", {"p_name": validate_name(name)})
+def create_room(client, name="Player X", mode=None, seconds=0):
+    """Create a private lobby with host-selected settings."""
+    parameters = {"p_name": validate_name(name)}
+    if mode is not None:
+        parameters.update(p_mode=mode, p_seconds=seconds)
+    return _call_room(client, "gg_create_room", parameters)
 
 
 def join_room(client, code, name="Player O"):
@@ -138,3 +153,31 @@ def leave_room(client, code, round_no):
             "p_round": round_no,
         },
     )
+
+
+def current_room(client):
+    """Recover a waiting or active room for the authenticated guest."""
+    room = _call_rpc(client, "gg_current_room", {})
+    return room or None
+
+
+def quick_match(client, name, mode, cancel=False):
+    """Enter, renew, or cancel a queue entry and return any assigned room."""
+    result = _call_rpc(
+        client,
+        "gg_quick_match",
+        {"p_name": validate_name(name), "p_mode": mode, "p_cancel": cancel},
+    )
+    if not isinstance(result, dict) or not (
+        "queued" in result or result.get("room_code")
+    ):
+        raise RoomError("Supabase did not return a queue status. Try again.")
+    return result
+
+
+def match_history(client):
+    """Return the signed-in player's recent results."""
+    results = _call_rpc(client, "gg_match_history", {})
+    if not isinstance(results, list):
+        raise RoomError("Supabase did not return match history. Try again.")
+    return results

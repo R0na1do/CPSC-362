@@ -1,106 +1,67 @@
-# Graffiti Grid setup and checks
+# Graffiti Grid setup and verification
 
-## Run the app
+## Upgrade the team database
 
-Windows PowerShell, from the project folder:
+The prior team notes record that `rooms.sql` and `online_classic.sql` were applied. Verify the target project and schema before applying this upgrade. The release migration supports existing five-digit and eight-character room codes and generates five-digit codes for new rooms, so it also works when `five_digit_codes.sql` has yet to be applied.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
+In the team's Supabase SQL Editor, check the current schema with this read-only query:
+
+```sql
+select
+    to_regclass('public."Games"') as games_table,
+    to_regprocedure('public.gg_locked_room(text)') as prior_room_helper,
+    to_regprocedure('public.gg_make_move(text,integer,integer,uuid)') as prior_move_rpc,
+    to_regprocedure('public.gg_quick_match(text,text,boolean)') as release_queue_rpc;
+
+select policyname, roles, cmd
+from pg_policies
+where schemaname = 'public' and tablename = 'Games';
 ```
 
-On macOS:
+Before the upgrade, the first three entries should be present. The earlier migration installs the `games_participant_read` policy. Investigate unexpected write or broad read policies before applying changes. If `release_queue_rpc` already exists, inspect the team's migration history before rerunning any scripts.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python main.py
-```
+1. Verify the migration against a development copy of the project. Coordinate the upgrade with the team between play sessions so the room table can be altered without interrupting a demo.
+2. Run all of [`supabase/release.sql`](../supabase/release.sql) once in the selected project. It runs in a transaction and keeps existing game rows. It adds new room fields, installs the queue and result tables, and preserves the latest completed result already present in an older room row. Rounds overwritten by older rematches cannot be reconstructed from that row.
+3. Run the preflight query again and confirm the release queue function is present. Verify the configuration in [README](../README.md#connect-the-teams-supabase-project) and run the two-browser checklist below.
+4. Leave the previous migration files as historical setup. For an existing Classic setup, apply only `release.sql`.
 
-Skip environment creation if `.venv` exists. Open http://127.0.0.1:8080.
-Stop with Ctrl+C. Restart after code or `.env` changes.
-Windows skips the unsupported `uvloop` package.
+A prototype with no scheduling service resolves deadlines and disconnects on the next room request. When both browsers are gone, the next authorized request records the outcome. By design, a guest must refresh in the same browser tab and profile to restore its saved credentials. Anonymous sign-in volume is subject to the team's Supabase Auth rate limits. The database counts ten join attempts per guest per minute, including invalid guesses, and throttles repeated matchmaking scans from the same queue entry. Supabase's [anonymous sign-in documentation](https://supabase.com/docs/guides/auth/auth-anonymous) explains the provider-side limits and CAPTCHA options.
 
-## Supabase
+## Run automated tests
 
-Keep the project URL and publishable key in `.env`, using `.env.example` as a
-reference. `.env` stays out of Git. Never use a secret or service-role key.
-Anonymous sign-ins must be enabled. If CAPTCHA is required, keep it enabled;
-this version does not support it yet.
-
-Database files, in order:
-
-1. `supabase/rooms.sql`: two player seats and participant-only access.
-2. `supabase/online_classic.sql`: readiness, moves, results, rematches, and leaving.
-3. `supabase/five_digit_codes.sql`: five-digit codes, with old-code compatibility.
-
-The first two were applied through MCP after the broad "Allow game access"
-policy was reviewed and replaced. Do not rerun them. The five-digit update is
-tested locally but has not been confirmed applied to Supabase.
-Keep the safety guards and RLS enabled. Review database changes before applying.
-No existing game rows are deleted by these scripts.
-
-## Play and check
-
-- Classic: take turns, play a win and a draw, then try Play Again.
-- Blitz: a fourth piece removes that player's oldest piece; test the turn timer.
-- Online: open two tabs and sign in separately. Enter player names.
-- Click CREATE ROOM to generate a code. Paste that actual code into
-  Code from the host in the other tab, then click JOIN ROOM.
-- Both players click READY. Play a round, then both request REMATCH.
-  The starter alternates. A third player cannot join a full room.
-- LEAVE ROOM asks for confirmation and forfeits an active round.
-  BACK TO MENU keeps the room open.
-
-Refreshing the page restores the same guest identity in that tab. Room and board
-recovery are not connected yet; do not refresh tabs during a game for now.
-Recovery tokens stay in private server-side `.nicegui/` storage, separated by
-browser cookie and tab. They are not sent to browser JavaScript or committed.
-If recovery fails, retry or explicitly choose SIGN IN AS NEW GUEST; a new identity
-cannot reclaim the previous guest's seat. Clearing browser cookies loses access
-to the saved identity. For recovery across server restarts, set a stable, private
-`NICEGUI_STORAGE_SECRET` in `.env`; otherwise the signing key changes on restart.
-New five-digit codes keep leading zeros. Existing eight-character rooms still
-work; leave an old waiting room before creating one with a new code.
-Two computers can each run the app using the same Supabase project settings.
-Public hosting is not configured.
-
-## Tests and limits
+From the repository root using Python 3.12:
 
 ```bash
 python -B -m unittest discover -v
 ```
 
-Use `python3` on macOS. Expected result: **48 tests, OK**.
-These tests use fake provider responses and need no database connection.
-For SQL tests, apply all three database files to a disposable local database,
-then run `tests/rooms.sql`. Its test rows roll back. Do not run it in production.
+The suites use no hosted credentials. The database tests use SQL fixtures against a **disposable PostgreSQL database**. With `psql` available and a fresh local database named `graffiti_grid_test`:
 
-Passed checks include local rules, live room creation/joining, readiness,
-validated moves, wins/draws, mutual rematches, duplicate rejection, permissions,
-and simultaneous joins. Browser checks covered desktop/phone layouts, X/O
-alignment, Create/Join controls, and the local Blitz timer. Live tests added test
-guests and two isolated rooms; existing data was preserved.
+```bash
+psql -X -v ON_ERROR_STOP=1 -d graffiti_grid_test \
+  -f tests/database_fixture.sql \
+  -f supabase/rooms.sql \
+  -f supabase/online_classic.sql \
+  -f supabase/five_digit_codes.sql \
+  -f tests/rooms.sql \
+  -f supabase/release.sql \
+  -f tests/release.sql
+```
 
-Actual macOS and iPhone Safari remain untested. Matchmaking, online Blitz/timers,
-history, room/board reconnect recovery, CAPTCHA, and join rate limits are unfinished.
-This is the agreed basic version, not every planned feature in `requirements.md`
-and not a release for unrestricted public hosting.
+The fixture recreates the minimum baseline schema for repeatable tests. Keep it out of the hosted project. The Classic suite runs against the earlier migration contract, and the release suite runs after the upgrade. The tests cover seat restrictions, read/write permissions, winning lines, Classic draws, Blitz eviction, duplicate commands, deadlines, match recovery, rematches, queue cancellation, mode compatibility, history, and join limits.
 
-## Lecture techniques
+## Two-browser acceptance checklist
 
-These references were checked in the slide text from the supplied course ZIP:
+| Check | Action | Expected |
+| --- | --- | --- |
+| Seats and readiness | Create a room, join from the second browser, and click Ready on each. Try joining from a third identity. | Two seats, start after both confirmations, third identity cannot join. |
+| Match synchronization | Place one X and one O from different browsers. | Both boards show each move, occupied cells are disabled, and only the active player can move. |
+| Blitz eviction | Play cells 1, 2, 3, 4, 5, 6, then 7 using row-major numbering. | X's oldest mark disappears, and X wins with cells 3, 5, 7. |
+| Timer | Create a 15-second room and wait through its first deadline. | Turn changes once and the board stays the same. |
+| Recovery | Refresh one player before 30 seconds elapse. | Same account, seat, room, board, and remaining server time. |
+| Disconnect | Close one browser while the other stays in the match. | The remaining player wins after the grace period if the round is still active. |
+| Rematch and history | Complete a normal round, vote from both browsers, then leave and open history. | The starter alternates and the prior result remains visible exactly once. |
+| Quick Match | Queue both users in the same mode. Repeat with different modes and cancel. | Same-mode players pair, different modes wait, and cancellation clears a waiting entry. |
+| Mobile width | Open the menus and board at phone width. | Main controls and all nine board cells fit the viewport. |
 
-- **Modular design:** `Ch 6 - Quality and Security.key`, 6.1.2.
-  Screens, local rules, sign-in, and room requests have separate jobs.
-- **Testing:** the same file, 6.2.4. Test rules and permissions before claiming success.
-- **Cohesion/coupling:** `Ch 11 - Component level design.key`, 11.2.3-11.2.4.
-  Room requests stay together in `rooms.py`; SQL stays out of the screens.
-- **Traceability:** `Ch 7 Requirements Engineering.key`, 7.2.6.
-  Room tests check the private-room and security requirements in sections 4 and 6.
-
-For the exact Supabase API, SQL locking/permissions, and Windows package condition:
-This is not covered in the provided notes. Those details use official documentation.
-A matching responsive CSS example was not verified in the notes. The implementation
-is not claimed to be 100 percent lecture-derived.
+For the live check, record which Git commit, browsers, and Supabase project were used. If the hosted database is inaccessible, report local and disposable database results separately from hosted verification.

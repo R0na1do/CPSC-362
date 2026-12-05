@@ -1,6 +1,7 @@
 """Local Classic and Blitz screens with optional guest sign-in."""
 
 import asyncio
+from datetime import UTC, datetime
 from functools import partial
 from math import ceil
 from time import monotonic
@@ -18,10 +19,13 @@ from guest_auth import (
 from rooms import (
     RoomError,
     create_room,
+    current_room,
     get_room,
     join_room,
     leave_room,
+    match_history,
     move_room,
+    quick_match,
     ready_room,
     rematch_room,
 )
@@ -356,6 +360,13 @@ body {
     .victory-icon { font-size: 40px; }
 }
 
+.removed-online-cell {
+    animation: online-piece-removed .45s ease-out;
+}
+@keyframes online-piece-removed {
+    from { box-shadow: inset 0 0 1rem #ff35a8; }
+    to { box-shadow: none; }
+}
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         animation-duration: .01ms !important;
@@ -366,7 +377,7 @@ body {
 
 
 class ClassicGameScreen:
-    """Build and manage one browser session's local two-mode game."""
+    """Build the local and online screens for one browser tab."""
 
     def __init__(self) -> None:
         """Initialize game state, shared display names, and the page shell."""
@@ -391,6 +402,12 @@ class ClassicGameScreen:
         self.room_lock = asyncio.Lock()
         self.lobby_open = False
         self.online_name = "Guest"
+        self.online_mode = "classic"
+        self.online_seconds = 0
+        self.queued = False
+        self.history = None
+        self.online_clock = None
+        self.removed_cells = set()
 
         ui.dark_mode().enable()
         ui.add_css(PAGE_CSS)
@@ -402,12 +419,16 @@ class ClassicGameScreen:
         """Create the persistent title and screen-content container."""
         with ui.element("main").classes("arcade-shell"):
             with ui.column().classes("arcade-header items-center"):
-                ui.image("/assets/graffiti-grid.png").props("fit=contain").classes("brand-art")
-                ui.label(
-                    "YOUR MOVE · YOUR COLOR · YOUR CROWN"
-                ).classes("arcade-kicker text-center")
+                ui.image("/assets/graffiti-grid.png").props("fit=contain").classes(
+                    "brand-art"
+                )
+                ui.label("YOUR MOVE · YOUR COLOR · YOUR CROWN").classes(
+                    "arcade-kicker text-center"
+                )
                 with ui.column().classes("arcade-panel guest-panel items-center gap-2"):
-                    self.guest_status = ui.label("Not signed in. Local play is available.")
+                    self.guest_status = ui.label(
+                        "Not signed in. Local play is available."
+                    )
                     self.guest_status.props('role="status" aria-live="polite"')
                     self.guest_button = ui.button(
                         "SIGN IN AS GUEST", on_click=self.sign_in
@@ -417,9 +438,9 @@ class ClassicGameScreen:
                         "TRY RECOVERY AGAIN", on_click=self.restore_session
                     )
                     self.recovery_button.set_visibility(False)
-                    ui.label(
-                        "Guest sign-in survives refresh in this tab."
-                    ).classes("text-xs text-gray-400 text-center")
+                    ui.label("Guest sign-in survives refresh in this tab.").classes(
+                        "text-xs text-gray-400 text-center"
+                    )
             self.content = ui.column().classes("screen-content items-center")
             ui.timer(1.0, self.poll_room, immediate=False)
 
@@ -445,7 +466,8 @@ class ClassicGameScreen:
             )
             await self._remember_guest(client, identity)
             self.guest_status.set_text("Guest session restored.")
-            if self.lobby_open:
+            await self._recover_room()
+            if self.lobby_open or self.room or self.queued:
                 self.show_lobby()
         except GuestSignInError as error:
             self.guest_status.set_text(str(error))
@@ -455,6 +477,26 @@ class ClassicGameScreen:
             self.signing_in = False
             self.recovering = False
             self.guest_button.set_enabled(self.guest_client is None)
+
+    async def _recover_room(self) -> None:
+        """Restore the last room, falling back to a server lookup by guest ID."""
+        key = f"{self.guest_storage_key}:room"
+        code = self.guest_storage.get(key)
+        try:
+            if code:
+                try:
+                    self.room = await run.io_bound(get_room, self.guest_client, code)
+                    return
+                except RoomError:
+                    pass
+            result = await run.io_bound(current_room, self.guest_client)
+            if result and result.get("queued"):
+                self.online_name = result["player_name"]
+                self.online_mode = result["mode"]
+                self.online_seconds = 30 if self.online_mode == "blitz" else 0
+            self._apply_room_snapshot(result)
+        except RoomError as error:
+            self.guest_status.set_text(str(error))
 
     async def _remember_guest(self, client, identity) -> None:
         """Save credentials and keep rotated tokens current after room requests."""
@@ -486,6 +528,7 @@ class ClassicGameScreen:
         try:
             client, identity = await run.io_bound(sign_in_guest)
             await self._remember_guest(client, identity)
+            self.guest_storage.pop(f"{self.guest_storage_key}:room", None)
             self.guest_status.set_text("Signed in as guest.")
             if self.lobby_open:
                 self.show_lobby()
@@ -501,6 +544,7 @@ class ClassicGameScreen:
         if timer is not None:
             timer.cancel()
         self.clock_state["deadline"] = None
+        self.online_clock = None
         self.content.clear()
         self.controls.clear()
         self.lobby_open = False
@@ -512,15 +556,19 @@ class ClassicGameScreen:
         with self.content:
             ui.label("PICK YOUR MODE").classes("graffiti-heading")
             with ui.element("div").classes("menu-grid"):
-                with ui.column().classes("arcade-panel mode-card menu-card items-center"):
+                with ui.column().classes(
+                    "arcade-panel mode-card menu-card items-center"
+                ):
                     ui.button(
                         "✦  PLAY CLASSIC  ✦",
                         on_click=lambda: self.show_setup("Classic"),
                         color="cyan-8",
-                    ).classes("w-full text-lg font-black tracking-wider").props("size=lg")
-                    ui.label("Two players on one screen. Three in a row wins. No timer.").classes(
-                        "text-sm text-gray-300 text-center"
+                    ).classes("w-full text-lg font-black tracking-wider").props(
+                        "size=lg"
                     )
+                    ui.label(
+                        "Two players on one screen. Three in a row wins. No timer."
+                    ).classes("text-sm text-gray-300 text-center")
                 with ui.column().classes(
                     "arcade-panel mode-card blitz-card menu-card items-center"
                 ):
@@ -528,83 +576,167 @@ class ClassicGameScreen:
                         "⚡  PLAY BLITZ  ⚡",
                         on_click=lambda: self.show_setup("Blitz"),
                         color="pink-8",
-                    ).classes("w-full text-lg font-black tracking-wider").props("size=lg")
-                    ui.label("Three pieces each. Your fourth replaces your oldest. Timed turns.").classes(
-                        "text-sm text-gray-300 text-center"
+                    ).classes("w-full text-lg font-black tracking-wider").props(
+                        "size=lg"
                     )
+                    ui.label(
+                        "Three pieces each. Your fourth replaces your oldest. Timed turns."
+                    ).classes("text-sm text-gray-300 text-center")
                 with ui.column().classes(
                     "arcade-panel mode-card room-card menu-card items-center"
                 ):
                     ui.button(
-                        "PRIVATE ROOM LOBBY", on_click=self.show_lobby, color="amber-9"
-                    ).classes("w-full text-lg font-black tracking-wider").props("size=lg")
-                    ui.label("Play Classic online. Create a room or join a friend by code.").classes(
-                        "text-sm text-gray-300 text-center"
+                        "PLAY ONLINE", on_click=self.show_lobby, color="amber-9"
+                    ).classes("w-full text-lg font-black tracking-wider").props(
+                        "size=lg"
                     )
+                    ui.label(
+                        "Classic or Blitz online. Invite a friend or use Quick Match."
+                    ).classes("text-sm text-gray-300 text-center")
             ui.button("HOW TO PLAY", on_click=self.show_rules).props("flat")
 
-            ui.label("LOCAL CLASSIC / BLITZ · PRIVATE ONLINE CLASSIC").classes(
-                "text-xs text-gray-500 text-center tracking-widest"
-            )
-
     async def poll_room(self) -> None:
-        """Refresh a visible room once per second."""
+        """Check the visible room or queue after each completed request."""
         if (
-            self.lobby_open
-            and self.room
-            and not self.room_busy
-            and self.room["status"] != "abandoned"
+            not self.page_client.has_socket_connection
+            or not self.lobby_open
+            or self.room_busy
+            or self.history is not None
         ):
+            return
+        if self.queued:
+            await self.update_room("queue", quiet=True)
+        elif self.room and self.room["status"] in ("waiting", "active", "finished"):
             await self.update_room("refresh", quiet=True)
 
     def show_lobby(self) -> None:
-        """Show the current room or the Create/Join form."""
+        """Display a room, queue, history, or the online entry form."""
         self._clear_screen()
         self.lobby_open = True
         self.room_buttons = []
-        with self.content:
-            with ui.column().classes("arcade-panel gap-3"):
-                ui.label("ONLINE CLASSIC").classes("graffiti-heading")
-                self.room_status = ui.label().classes("room-message")
-                self.room_status.props('role="status" aria-live="polite"')
-                if self.room:
-                    self._show_online_room()
-                elif self.guest_client is None:
-                    self.room_status.set_text("Sign in as a guest above to use rooms.")
-                else:
-                    name = ui.input("Your name", value=self.online_name).props(
-                        "maxlength=20 outlined dense"
+        with self.content, ui.column().classes("arcade-panel gap-3"):
+            ui.label("ONLINE PLAY").classes("graffiti-heading")
+            self.room_status = ui.label().classes("room-message")
+            self.room_status.props('role="status" aria-live="polite"')
+            if self.history is not None:
+                self._show_history()
+            elif self.room:
+                self._show_online_room()
+            elif self.queued:
+                ui.label(f"Searching for a {self.online_mode.title()} opponent…")
+                self.room_buttons.append(
+                    ui.button(
+                        "CANCEL SEARCH", on_click=lambda: self.update_room("cancel")
                     )
-                    ui.label("Private Classic rooms use no turn timer.")
-                    ui.label("Create a room to get a code you can share.")
-                    create = ui.button(
-                        "CREATE ROOM",
-                        on_click=lambda: self.update_room("create", name=name.value),
-                    )
-                    ui.separator()
-                    ui.label("OR JOIN AN EXISTING ROOM").classes("font-bold")
-                    code = ui.input(
-                        "Code from the host", placeholder="Paste the host's code"
-                    ).props("maxlength=32 inputmode=numeric outlined dense")
-                    join = ui.button(
-                        "JOIN ROOM",
-                        on_click=lambda: self.update_room(
-                            "join", code.value, name=name.value
-                        ),
-                    )
-                    join.bind_enabled_from(
-                        code, "value", backward=lambda value: bool(value and value.strip())
-                    )
-                    self.room_buttons.extend([create, join])
-                back = ui.button("BACK TO MENU", on_click=self.show_menu).props("flat")
-                self.room_buttons.append(back)
+                )
+            elif self.guest_client is None:
+                self.room_status.set_text("Sign in as a guest above to play online.")
+            else:
+                self._show_online_entry()
+            if (
+                self.guest_client
+                and not self.queued
+                and self.history is None
+                and not self.room
+            ):
+                self.room_buttons.append(
+                    ui.button(
+                        "MATCH HISTORY", on_click=lambda: self.update_room("history")
+                    ).props("flat")
+                )
+            if not self.queued and self.history is None and not self.room:
+                self.room_buttons.append(
+                    ui.button("BACK TO MENU", on_click=self.show_menu).props("flat")
+                )
+
+    def _show_online_entry(self) -> None:
+        """Offer private rooms, sharing a code, and mode-based matchmaking."""
+        name = ui.input("Your name", value=self.online_name).props(
+            "maxlength=20 outlined dense"
+        )
+        mode = ui.select(
+            {"classic": "Classic", "blitz": "Blitz"},
+            value=self.online_mode,
+            label="Mode",
+        )
+        timer = ui.select(
+            {0: "Off", 15: "15 seconds", 30: "30 seconds", 60: "60 seconds"},
+            value=self.online_seconds,
+            label="Private room timer",
+        )
+        mode.on_value_change(
+            lambda event: timer.set_value(30 if event.value == "blitz" else 0)
+        )
+        with ui.row().classes("gap-2"):
+            create = ui.button(
+                "CREATE ROOM",
+                on_click=lambda: self.update_room(
+                    "create",
+                    name=name.value,
+                    mode=mode.value,
+                    seconds=timer.value,
+                ),
+            )
+            quick = ui.button(
+                "QUICK MATCH",
+                on_click=lambda: self.update_room(
+                    "queue", name=name.value, mode=mode.value
+                ),
+            )
+        ui.label("Quick Match uses the default timer for the selected mode.").classes(
+            "online-note"
+        )
+        ui.separator()
+        code = ui.input("Code from the host", placeholder="Paste the room code").props(
+            "maxlength=8 outlined dense"
+        )
+        join = ui.button(
+            "JOIN ROOM",
+            on_click=lambda: self.update_room("join", code.value, name=name.value),
+        )
+        join.bind_enabled_from(
+            code, "value", backward=lambda value: bool(value and value.strip())
+        )
+        self.room_buttons.extend([create, quick, join])
+
+    def _show_history(self) -> None:
+        """Show results only after Supabase confirms the guest participated."""
+        ui.label("RECENT MATCHES").classes("text-xl font-bold")
+        if not self.history:
+            ui.label("You haven't finished an online round yet.")
+        for match in self.history:
+            winner = match["winner"]
+            result = (
+                f"{match[winner + '_name']} won"
+                if winner
+                else "Abandoned"
+                if match["end_reason"] == "disconnect_both"
+                else "Draw"
+            )
+            with ui.column().classes("w-full gap-0"):
+                ui.label(
+                    f"{match['mode'].title()} · {match['x_name']} vs. {match['o_name']}"
+                ).classes("font-bold")
+                ui.label(
+                    f"{result} · Room {match['room_code']} · Round {match['round_no']} · "
+                    f"{match['finished_at'][:10]} UTC"
+                ).classes("online-note")
+        self.room_buttons.append(
+            ui.button("BACK TO ONLINE PLAY", on_click=self._close_history).props("flat")
+        )
+
+    def _close_history(self) -> None:
+        """Return from match history to the lobby."""
+        self.history = None
+        self.show_lobby()
 
     def _show_online_room(self) -> None:
         """Build the online board and room controls."""
         room = self.room
         seat = "x" if room["x_player_id"] == self.guest_id else "o"
         ui.label(
-            f"Room {room['room_code']} · Round {room['round_no']} · You are {seat.upper()}"
+            f"{room.get('mode', 'classic').title()} · Room {room['room_code']} · "
+            f"Round {room['round_no']} · You are {seat.upper()}"
         ).classes("text-sm font-bold")
         with ui.element("div").classes("match-layout"):
             with ui.column().classes("match-board-area"):
@@ -624,12 +756,31 @@ class ClassicGameScreen:
                         else "It's a draw!"
                     )
                 elif room["status"] == "abandoned":
-                    status = "The host closed this room."
+                    status = (
+                        "Both players disconnected. No winner."
+                        if room.get("end_reason") == "disconnect_both"
+                        else "The host closed this room."
+                    )
                 else:
                     status = "Both players must be ready to start."
                 ui.label(status).classes(
                     "text-xl font-bold text-center break-all"
                 ).props('role="status" aria-live="polite"')
+                if room["status"] == "active" and room.get("turn_deadline"):
+                    self.online_clock = ui.label().classes(
+                        "text-lg font-bold tabular-nums"
+                    )
+                    self._update_online_clock()
+                expired = {
+                    room[f"{player}_moves"][0]
+                    for player in ("x", "o")
+                    if room.get("mode") == "blitz"
+                    and len(room.get(f"{player}_moves", [])) == 3
+                }
+                if expired and room["status"] == "active":
+                    ui.label(
+                        "Outlined marks disappear on that player's next placement."
+                    ).classes("online-note")
                 winning = set()
                 if room["winner"] and room.get("end_reason") == "win":
                     for line in ClassicGame.WINNING_LINES:
@@ -654,6 +805,10 @@ class ClassicGameScreen:
                         )
                         if mark:
                             button.classes("mark-pink" if mark == "x" else "mark-cyan")
+                        if cell in expired and room["status"] == "active":
+                            button.classes("oldest-piece")
+                        if cell in self.removed_cells:
+                            button.classes("removed-online-cell")
                         if cell in winning:
                             button.classes("winning-cell")
                         self.room_buttons.append(button)
@@ -670,20 +825,27 @@ class ClassicGameScreen:
                     )
                     self.room_buttons.append(ready)
                 elif room["status"] == "finished":
-                    if room.get("end_reason") == "forfeit":
-                        ui.label("Round ended by forfeit.").classes("online-note")
-                    ui.label("Both players must agree to a rematch.").classes(
-                        "online-note"
-                    )
-                    rematch = ui.button(
-                        "REMATCH", on_click=lambda: self.update_room("rematch")
-                    )
-                    rematch.set_enabled(not room[f"{seat}_ready"])
-                    self.room_buttons.append(rematch)
-                    if room[f"{seat}_ready"]:
-                        ui.label("Waiting for the other player to agree.").classes(
+                    reason = {
+                        "forfeit": "A player left the round.",
+                        "disconnect": "A player did not reconnect within 30 seconds.",
+                        "repetition": "The same full position occurred three times.",
+                        "action_limit": "The round reached 100 actions.",
+                    }.get(room.get("end_reason"))
+                    if reason:
+                        ui.label(reason).classes("online-note")
+                    if not room.get("rematch_closed"):
+                        ui.label("Both players must agree to a rematch.").classes(
                             "online-note"
                         )
+                        rematch = ui.button(
+                            "REMATCH", on_click=lambda: self.update_room("rematch")
+                        )
+                        rematch.set_enabled(not room[f"{seat}_ready"])
+                        self.room_buttons.append(rematch)
+                        if room[f"{seat}_ready"]:
+                            ui.label("Waiting for the other player to agree.").classes(
+                                "online-note"
+                            )
                 refresh = ui.button(
                     "REFRESH ROOM", on_click=lambda: self.update_room("refresh")
                 )
@@ -702,20 +864,42 @@ class ClassicGameScreen:
                 )
                 self.room_buttons.append(leave)
 
+    def _update_online_clock(self) -> None:
+        """Show the server deadline using the timestamp from the latest poll."""
+        if self.online_clock is None or not self.room.get("turn_deadline"):
+            return
+        deadline = datetime.fromisoformat(self.room["turn_deadline"])
+        checked = self.room.get("checked_at")
+        now = datetime.fromisoformat(checked) if checked else datetime.now(UTC)
+        self.online_clock.set_text(
+            f"{max(0, ceil((deadline - now).total_seconds()))} s left"
+        )
+
     async def update_room(
-        self, action: str, code: str = "", name: str = "", cell=None, quiet=False
+        self,
+        action: str,
+        code: str = "",
+        name: str = "",
+        cell=None,
+        quiet=False,
+        mode=None,
+        seconds=0,
     ) -> None:
-        """Wait for a background refresh before handling a player click."""
+        """Serialize UI requests and attach moves to their rendered board version."""
         if quiet and self.room_busy:
             return
         snapshot = self.room
         async with self.room_lock:
             if not self.lobby_open or (snapshot and self.room is None):
                 return
-            await self._send_room_request(action, code, name, cell, quiet, snapshot)
+            await self._send_room_request(
+                action, code, name, cell, quiet, snapshot, mode, seconds
+            )
 
-    async def _send_room_request(self, action, code, name, cell, quiet, snapshot):
-        """Send a request and display only the confirmed database state."""
+    async def _send_room_request(
+        self, action, code, name, cell, quiet, snapshot, mode, seconds
+    ):
+        """Send a command and redraw only when gameplay or navigation changes."""
         self.room_busy = True
         buttons = [(button, button.enabled) for button in self.room_buttons]
         if not quiet:
@@ -724,43 +908,15 @@ class ClassicGameScreen:
             self.room_status.set_text("Contacting Supabase...")
         changed = False
         try:
-            if action == "create":
-                room = await run.io_bound(create_room, self.guest_client, name)
-                self.online_name = name.strip()
-            elif action == "join":
-                room = await run.io_bound(join_room, self.guest_client, code, name)
-                self.online_name = name.strip()
-            elif action == "ready":
-                room = await run.io_bound(
-                    ready_room, self.guest_client, self.room["room_code"]
-                )
-            elif action == "move":
-                room = await run.io_bound(
-                    move_room,
-                    self.guest_client,
-                    self.room["room_code"],
-                    cell,
-                    snapshot["version"],
-                )
-            elif action in ("rematch", "leave"):
-                operation = rematch_room if action == "rematch" else leave_room
-                room = await run.io_bound(
-                    operation,
-                    self.guest_client,
-                    self.room["room_code"],
-                    snapshot["round_no"],
-                )
-                if action == "leave":
-                    room = None
-            else:
-                room = await run.io_bound(
-                    get_room, self.guest_client, self.room["room_code"]
-                )
-            if quiet and not self.lobby_open:
+            room = await self._dispatch_online_action(
+                action, code, name, cell, snapshot, mode, seconds
+            )
+            if not self.lobby_open:
                 return
-            changed = room != self.room
-            self.room = room
             self.room_status.set_text("")
+            changed = self._apply_room_snapshot(room)
+            if not changed:
+                self._update_online_clock()
         except RoomError as error:
             if self.lobby_open:
                 self.room_status.set_text(str(error))
@@ -769,8 +925,75 @@ class ClassicGameScreen:
             if not quiet:
                 for button, enabled in buttons:
                     button.set_enabled(enabled)
-        if changed:
+        if changed or action == "history" and self.history is not None:
             self.show_lobby()
+
+    async def _dispatch_online_action(
+        self, action, code, name, cell, snapshot, mode, seconds
+    ):
+        """Map a UI action to its authenticated Supabase RPC adapter."""
+        client = self.guest_client
+        if action == "history":
+            self.history = await run.io_bound(match_history, client)
+            return None
+        if action == "create":
+            room = await run.io_bound(create_room, client, name, mode, seconds)
+            self.online_mode, self.online_seconds = mode, seconds
+        elif action == "join":
+            room = await run.io_bound(join_room, client, code, name)
+        elif action in ("queue", "cancel"):
+            room = await run.io_bound(
+                quick_match,
+                client,
+                name or self.online_name,
+                mode or self.online_mode,
+                action == "cancel",
+            )
+            if mode is not None:
+                self.online_mode = mode
+                self.online_seconds = 30 if mode == "blitz" else 0
+        else:
+            room_code = snapshot["room_code"]
+            operation, args = {
+                "refresh": (get_room, ()),
+                "ready": (ready_room, ()),
+                "move": (move_room, (cell, snapshot["version"])),
+                "rematch": (rematch_room, (snapshot["round_no"],)),
+                "leave": (leave_room, (snapshot["round_no"],)),
+            }[action]
+            room = await run.io_bound(operation, client, room_code, *args)
+            if action == "leave":
+                return None
+        if name:
+            self.online_name = name.strip()
+        return room
+
+    def _apply_room_snapshot(self, result) -> bool:
+        """Store the room code for refresh and compare server versions for redraws."""
+        queued = bool(result and result.get("queued"))
+        room = result if result and result.get("room_code") else None
+        old_room = self.room
+        self.removed_cells = set()
+        if room and old_room and room["round_no"] == old_room["round_no"]:
+            self.removed_cells = {
+                cell
+                for cell, mark in enumerate(old_room["board"])
+                if mark and not room["board"][cell]
+            }
+        changed = queued != self.queued or bool(old_room) != bool(room)
+        if old_room and room:
+            changed |= (old_room["room_code"], old_room["version"]) != (
+                room["room_code"],
+                room["version"],
+            )
+        key = f"{self.guest_storage_key}:room"
+        if room:
+            if self.guest_storage.get(key) != room["room_code"]:
+                self.guest_storage[key] = room["room_code"]
+        else:
+            self.guest_storage.pop(key, None)
+        self.room, self.queued = room, queued
+        return changed
 
     def show_rules(self) -> None:
         """Explain both local game modes and their main rules."""
@@ -826,11 +1049,15 @@ class ClassicGameScreen:
                 self._build_color_picker("O")
                 timer_choice = None
                 if mode == "Blitz":
-                    timer_choice = ui.select(
-                        options=TIMER_OPTIONS,
-                        value=30,
-                        label="Turn timer · default is 30 seconds",
-                    ).classes("w-full").props("dense outlined")
+                    timer_choice = (
+                        ui.select(
+                            options=TIMER_OPTIONS,
+                            value=30,
+                            label="Turn timer · default is 30 seconds",
+                        )
+                        .classes("w-full")
+                        .props("dense outlined")
+                    )
                 else:
                     ui.label("Classic is untimed.").classes("text-xs text-gray-400")
                 error = ui.label().classes("text-red-300")
@@ -864,9 +1091,7 @@ class ClassicGameScreen:
                 ).classes("color-swatch")
                 button.props(f'aria-label="{player} color: {color["name"]}"')
                 button.tooltip(color["name"])
-                button.style(
-                    f"background-color: {color['hex']}; color: #101117;"
-                )
+                button.style(f"background-color: {color['hex']}; color: #101117;")
                 if self.colors[player] == slug:
                     button.classes("color-swatch-selected")
                 self.controls["color_swatch_buttons"][player][slug] = button
@@ -930,9 +1155,7 @@ class ClassicGameScreen:
             self.refresh_board()
             if self.mode == "Blitz" and self.clock_state["duration"]:
                 self._start_turn_clock()
-                self.controls["clock_task"] = ui.timer(
-                    0.2, self._tick_turn_clock
-                )
+                self.controls["clock_task"] = ui.timer(0.2, self._tick_turn_clock)
                 self._tick_turn_clock()
 
     def _build_player_labels(self) -> None:

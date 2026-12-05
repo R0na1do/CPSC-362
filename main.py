@@ -9,9 +9,10 @@ from nicegui import app, ui
 
 from game_screen import show_game
 
-load_dotenv(Path(__file__).with_name(".env"))
+PROJECT_DIR = Path(__file__).resolve().parent
+load_dotenv(PROJECT_DIR / ".env")
 
-app.add_static_files("/assets", "assets")
+app.add_static_files("/assets", PROJECT_DIR / "assets")
 
 
 @ui.page("/")
