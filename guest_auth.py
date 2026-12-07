@@ -37,10 +37,7 @@ def _configured_guest_client():
     if (
         address.scheme != "https"
         or not address.hostname
-        or address.username
-        or address.password
-        or address.query
-        or address.fragment
+        or any((address.username, address.password, address.query, address.fragment))
     ):
         raise GuestSignInError("Check SUPABASE_URL in your local .env file.")
     if not key.startswith("sb_publishable_"):

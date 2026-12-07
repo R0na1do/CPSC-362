@@ -399,6 +399,8 @@ class ClassicGameScreen:
         self.guest_storage_key: str | None = None
         self.room: dict[str, Any] | None = None
         self.room_busy = False
+        self.room_buttons: list[ui.button] = []
+        self.room_status: ui.label
         self.room_lock = asyncio.Lock()
         self.lobby_open = False
         self.online_name = "Guest"
@@ -629,7 +631,7 @@ class ClassicGameScreen:
         """Display a room, queue, history, or the online entry form."""
         self._clear_screen()
         self.lobby_open = True
-        self.room_buttons = []
+        self.room_buttons.clear()
         with self.content, ui.column().classes("arcade-panel gap-3"):
             ui.label("ONLINE PLAY").classes("graffiti-heading")
             self.room_status = ui.label().classes("room-message")
