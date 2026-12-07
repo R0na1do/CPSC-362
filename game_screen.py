@@ -711,13 +711,12 @@ class ClassicGameScreen:
             ui.label("You haven't finished an online round yet.")
         for match in self.history:
             winner = match["winner"]
-            result = (
-                f"{match[winner + '_name']} won"
-                if winner
-                else "Abandoned"
-                if match["end_reason"] == "disconnect_both"
-                else "Draw"
-            )
+            if winner:
+                result = f"{match[winner + '_name']} won"
+            elif match["end_reason"] == "disconnect_both":
+                result = "Abandoned"
+            else:
+                result = "Draw"
             with ui.column().classes("w-full gap-0"):
                 ui.label(
                     f"{match['mode'].title()} · {match['x_name']} vs. {match['o_name']}"

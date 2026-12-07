@@ -36,8 +36,16 @@ class RoomTests(unittest.TestCase):
     def test_invalid_code_does_not_contact_supabase(self):
         """Reject missing codes, invalid characters, and incorrect lengths."""
         for code in (
-            None, "", "1234", "123456", "12A45", "１２３４５",
-            "ABC", "GG12CD34", "AB12CD345", "';drop table",
+            None,
+            "",
+            "1234",
+            "123456",
+            "12A45",
+            "１２３４５",
+            "ABC",
+            "GG12CD34",
+            "AB12CD345",
+            "';drop table",
         ):
             with self.subTest(code=code), self.assertRaises(RoomError):
                 join_room(self.client, code)

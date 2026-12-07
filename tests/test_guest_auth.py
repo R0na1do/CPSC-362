@@ -107,9 +107,7 @@ class GuestSignInTests(unittest.TestCase):
         client.auth.get_user.return_value = SimpleNamespace(
             user=SimpleNamespace(id="original-guest")
         )
-        self.assertEqual(
-            restore_guest("access", "refresh"), (client, "original-guest")
-        )
+        self.assertEqual(restore_guest("access", "refresh"), (client, "original-guest"))
         client.auth.set_session.assert_called_once_with("access", "refresh")
         client.auth.get_user.assert_called_once_with()
         client.auth.sign_in_anonymously.assert_not_called()
@@ -155,7 +153,9 @@ class GuestSignInTests(unittest.TestCase):
     def test_incomplete_recovery_tokens_are_rejected(self):
         """A missing or malformed session must not overwrite saved credentials."""
         for session in (
-            None, object(), SimpleNamespace(access_token="", refresh_token="r")
+            None,
+            object(),
+            SimpleNamespace(access_token="", refresh_token="r"),
         ):
             with self.subTest(session=session), self.assertRaises(GuestSignInError):
                 session_credentials(session)
