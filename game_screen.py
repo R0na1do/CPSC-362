@@ -396,8 +396,8 @@ class ClassicGameScreen:
         self.recovering = True
         self.page_client = ui.context.client
         self.guest_storage = app.storage.user
-        self.guest_storage_key = None
-        self.room = None
+        self.guest_storage_key: str | None = None
+        self.room: dict[str, Any] | None = None
         self.room_busy = False
         self.room_lock = asyncio.Lock()
         self.lobby_open = False
@@ -405,9 +405,9 @@ class ClassicGameScreen:
         self.online_mode = "classic"
         self.online_seconds = 0
         self.queued = False
-        self.history = None
-        self.online_clock = None
-        self.removed_cells = set()
+        self.history: list[dict[str, Any]] | None = None
+        self.online_clock: ui.label | None = None
+        self.removed_cells: set[int] = set()
 
         ui.dark_mode().enable()
         ui.add_css(PAGE_CSS)
@@ -466,9 +466,12 @@ class ClassicGameScreen:
             self.guest_status.set_text("Restoring guest session...")
             if not isinstance(tokens, dict):
                 raise GuestSignInError("Saved guest session could not be read.")
-            client, identity = await run.io_bound(
+            guest = await run.io_bound(
                 restore_guest, tokens.get("access_token"), tokens.get("refresh_token")
             )
+            if guest is None:
+                return
+            client, identity = guest
             await self._remember_guest(client, identity)
             self.guest_status.set_text("Guest session restored.")
             await self._recover_room()
@@ -505,13 +508,18 @@ class ClassicGameScreen:
 
     async def _remember_guest(self, client, identity) -> None:
         """Save credentials and keep rotated tokens current after room requests."""
+        key = self.guest_storage_key
+        if key is None:
+            raise GuestSignInError(
+                "Guest session storage is unavailable. Refresh and try again."
+            )
         try:
             session = await run.io_bound(client.auth.get_session)
         except Exception:  # pylint: disable=broad-exception-caught
             raise GuestSignInError("Could not save guest session. Try again.") from None
-        self.guest_storage[self.guest_storage_key] = session_credentials(session)
+        self.guest_storage[key] = session_credentials(session)
         loop = asyncio.get_running_loop()
-        storage, key = self.guest_storage, self.guest_storage_key
+        storage = self.guest_storage
 
         def save_rotated_session(_event, updated_session):
             if updated_session is not None:
@@ -531,7 +539,10 @@ class ClassicGameScreen:
         self.guest_button.disable()
         self.guest_status.set_text("Signing in...")
         try:
-            client, identity = await run.io_bound(sign_in_guest)
+            guest = await run.io_bound(sign_in_guest)
+            if guest is None:
+                return
+            client, identity = guest
             await self._remember_guest(client, identity)
             self.guest_storage.pop(f"{self.guest_storage_key}:room", None)
             self.guest_status.set_text("Signed in as guest.")
@@ -707,9 +718,10 @@ class ClassicGameScreen:
     def _show_history(self) -> None:
         """Show results only after Supabase confirms the guest participated."""
         ui.label("RECENT MATCHES").classes("text-xl font-bold")
-        if not self.history:
+        history = self.history or []
+        if not history:
             ui.label("You haven't finished an online round yet.")
-        for match in self.history:
+        for match in history:
             winner = match["winner"]
             if winner:
                 result = f"{match[winner + '_name']} won"
@@ -737,6 +749,8 @@ class ClassicGameScreen:
     def _show_online_room(self) -> None:
         """Build the online board and room controls."""
         room = self.room
+        if room is None:
+            return
         seat = "x" if room["x_player_id"] == self.guest_id else "o"
         ui.label(
             f"{room.get('mode', 'classic').title()} · Room {room['room_code']} · "
@@ -785,7 +799,7 @@ class ClassicGameScreen:
                     ui.label(
                         "Outlined marks disappear on that player's next placement."
                     ).classes("online-note")
-                winning = set()
+                winning: set[int] = set()
                 if room["winner"] and room.get("end_reason") == "win":
                     for line in ClassicGame.WINNING_LINES:
                         if all(room["board"][cell] == room["winner"] for cell in line):
@@ -834,7 +848,7 @@ class ClassicGameScreen:
                         "disconnect": "A player did not reconnect within 30 seconds.",
                         "repetition": "The same full position occurred three times.",
                         "action_limit": "The round reached 100 actions.",
-                    }.get(room.get("end_reason"))
+                    }.get(room.get("end_reason") or "")
                     if reason:
                         ui.label(reason).classes("online-note")
                     if not room.get("rematch_closed"):
@@ -867,10 +881,11 @@ class ClassicGameScreen:
 
     def _update_online_clock(self) -> None:
         """Show the server deadline using the timestamp from the latest poll."""
-        if self.online_clock is None or not self.room.get("turn_deadline"):
+        room = self.room
+        if self.online_clock is None or room is None or not room.get("turn_deadline"):
             return
-        deadline = datetime.fromisoformat(self.room["turn_deadline"])
-        checked = self.room.get("checked_at")
+        deadline = datetime.fromisoformat(room["turn_deadline"])
+        checked = room.get("checked_at")
         now = datetime.fromisoformat(checked) if checked else datetime.now(UTC)
         self.online_clock.set_text(
             f"{max(0, ceil((deadline - now).total_seconds()))} s left"

@@ -1,6 +1,7 @@
 """Sign in a guest without sharing their session with other players."""
 
 import os
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -47,7 +48,7 @@ def _configured_guest_client():
     return create_guest_client(url, key)
 
 
-def sign_in_guest():
+def sign_in_guest() -> tuple[Any, str]:
     """Return a new guest's client and ID, or a safe error message."""
     try:
         client = _configured_guest_client()
@@ -66,7 +67,7 @@ def sign_in_guest():
         ) from None
 
 
-def restore_guest(access_token, refresh_token):
+def restore_guest(access_token, refresh_token) -> tuple[Any, str]:
     """Restore an existing session and verify its identity with Supabase."""
     if not all(
         isinstance(token, str) and token.strip()

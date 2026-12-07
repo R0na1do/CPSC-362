@@ -1,6 +1,7 @@
 """Supabase room requests for the signed-in player."""
 
 import re
+from typing import Any
 from uuid import UUID, uuid4
 
 
@@ -99,7 +100,7 @@ def join_room(client, code, name="Player O"):
     )
 
 
-def get_room(client, code):
+def get_room(client, code) -> dict[str, Any]:
     """Read a room only when the signed-in player occupies one of its seats."""
     return _call_room(client, "gg_get_room", {"p_code": normalize_code(code)})
 
