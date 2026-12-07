@@ -22,30 +22,46 @@ $$;
 
 set local role authenticated;
 select pg_temp.player(1);
-select set_config('gg.test_code', public.gg_create_room('Alice', 'blitz', 15)->>'room_code', true);
-select pg_temp.require(current_setting('gg.test_code') ~ '^[0-9]{5}$', 'code format');
+select
+    set_config(
+        'gg.test_code',
+        public.gg_create_room('Alice', 'blitz', 15) ->> 'room_code',
+        true
+    );
+select
+    pg_temp.require(
+        current_setting('gg.test_code') ~ '^[0-9]{5}$', 'code format'
+    );
 select pg_temp.require(
-    public.gg_current_room()->>'room_code' = current_setting('gg.test_code'), 'host recovery'
+    public.gg_current_room() ->> 'room_code' = current_setting('gg.test_code'),
+    'host recovery'
 );
 select pg_temp.player(2);
 select pg_temp.require(
-    public.gg_join_room(current_setting('gg.test_code'), 'Bob')->>'o_name' = 'Bob', 'join'
+    public.gg_join_room(current_setting('gg.test_code'), 'Bob') ->> 'o_name'
+    = 'Bob',
+    'join'
 );
 select public.gg_ready_room(current_setting('gg.test_code'));
 select pg_temp.player(1);
 select pg_temp.require(
-    public.gg_ready_room(current_setting('gg.test_code'))->>'turn_deadline' is not null,
+    public.gg_ready_room(current_setting('gg.test_code'))
+    ->> 'turn_deadline' is not null,
     'mutual readiness starts the clock'
 );
 select pg_temp.player(3);
 select pg_temp.require(
-    public.gg_join_room(current_setting('gg.test_code'), 'Third')->>'error' = 'ROOM_NOT_WAITING',
+    public.gg_join_room(current_setting('gg.test_code'), 'Third') ->> 'error'
+    = 'ROOM_NOT_WAITING',
     'additional player cannot join'
 );
 select pg_temp.require(
     (select count(*) = 0 from public."Games"), 'third guest cannot read rooms'
 );
-select pg_temp.require(public.gg_match_history() = '[]'::jsonb, 'outsider history');
+select
+    pg_temp.require(
+        public.gg_match_history() = '[]'::jsonb, 'outsider history'
+    );
 
 do $$
 declare
@@ -84,16 +100,20 @@ $$;
 
 reset role;
 -- Move the deadline into the past without sleeping or trusting a browser clock.
-update public."Games" set turn_deadline = clock_timestamp() - interval '1 second'
-    where room_code = current_setting('gg.test_code');
+update public."Games" set
+    turn_deadline = clock_timestamp() - interval '1 second'
+where room_code = current_setting('gg.test_code');
 set local role authenticated;
 select pg_temp.player(2);
 select pg_temp.require(
     public.gg_make_move(
         current_setting('gg.test_code'), 8,
-        (select version from public."Games" where room_code = current_setting('gg.test_code')),
+        (
+            select version from public."Games"
+            where room_code = current_setting('gg.test_code')
+        ),
         gen_random_uuid()
-    )->'board'->>8 = '',
+    ) -> 'board' ->> 8 = '',
     'late move is not applied'
 );
 do $$
@@ -107,7 +127,7 @@ $$;
 
 reset role;
 update public."Games" set o_seen = clock_timestamp() - interval '31 seconds'
-    where room_code = current_setting('gg.test_code');
+where room_code = current_setting('gg.test_code');
 set local role authenticated;
 select pg_temp.player(1);
 do $$
@@ -121,11 +141,17 @@ begin
 end;
 $$;
 select pg_temp.require(
-    jsonb_array_length(public.gg_match_history()) = 2, 'rematch history is independent'
+    jsonb_array_length(public.gg_match_history()) = 2,
+    'rematch history is independent'
 );
 
 -- Four empty-board timeouts repeat the starting position for the third time.
-select set_config('gg.repeat', public.gg_create_room('Alice', 'blitz', 15)->>'room_code', true);
+select
+    set_config(
+        'gg.repeat',
+        public.gg_create_room('Alice', 'blitz', 15) ->> 'room_code',
+        true
+    );
 select pg_temp.player(2);
 select public.gg_join_room(current_setting('gg.repeat'), 'Bob');
 select public.gg_ready_room(current_setting('gg.repeat'));
@@ -174,33 +200,49 @@ $$;
 set local role authenticated;
 
 -- A pending entry can cancel. Incompatible modes stay separate.
-select pg_temp.require((public.gg_quick_match('Alice', 'classic', false)->>'queued')::boolean,
-    'first player waits');
 select pg_temp.require(
-    public.gg_current_room()->>'mode' = 'classic', 'refresh sees a live queue lease'
+    (public.gg_quick_match('Alice', 'classic', false) ->> 'queued')::boolean,
+    'first player waits'
+);
+select pg_temp.require(
+    public.gg_current_room() ->> 'mode' = 'classic',
+    'refresh sees a live queue lease'
 );
 select pg_temp.player(2);
-select pg_temp.require((public.gg_quick_match('Bob', 'blitz', false)->>'queued')::boolean,
-    'different modes never pair');
-select pg_temp.require(not (public.gg_quick_match('Bob', 'blitz', true)->>'queued')::boolean,
-    'cancel removes waiting guest');
+select pg_temp.require(
+    (public.gg_quick_match('Bob', 'blitz', false) ->> 'queued')::boolean,
+    'different modes never pair'
+);
+select pg_temp.require(
+    not (public.gg_quick_match('Bob', 'blitz', true) ->> 'queued')::boolean,
+    'cancel removes waiting guest'
+);
 select pg_temp.player(3);
-select set_config('gg.paired', public.gg_quick_match('Casey', 'classic', false)->>'room_code', true);
+select
+    set_config(
+        'gg.paired',
+        public.gg_quick_match('Casey', 'classic', false) ->> 'room_code',
+        true
+    );
 select pg_temp.player(1);
 select pg_temp.require(
-    public.gg_quick_match('Alice', 'classic', true)->>'room_code' = current_setting('gg.paired'),
+    public.gg_quick_match('Alice', 'classic', true) ->> 'room_code'
+    = current_setting('gg.paired'),
     'cancel after pairing returns the existing match'
 );
 select pg_temp.require(
-    public.gg_current_room()->>'turn_seconds' = '0', 'Classic Quick Match is untimed'
+    public.gg_current_room() ->> 'turn_seconds' = '0',
+    'Classic Quick Match is untimed'
 );
 reset role;
-update public."Games" set x_seen = clock_timestamp() - interval '31 seconds',
+update public."Games" set
+    x_seen = clock_timestamp() - interval '31 seconds',
     o_seen = clock_timestamp() - interval '31 seconds'
-    where room_code = current_setting('gg.paired');
+where room_code = current_setting('gg.paired');
 set local role authenticated;
 select pg_temp.require(
-    public.gg_get_room(current_setting('gg.paired'))->>'end_reason' = 'disconnect_both',
+    public.gg_get_room(current_setting('gg.paired')) ->> 'end_reason'
+    = 'disconnect_both',
     'both disconnected means no winner'
 );
 

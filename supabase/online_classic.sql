@@ -2,16 +2,16 @@
 begin;
 
 alter table public."Games"
-    add column x_name text not null default 'Player X',
-    add column o_name text,
-    add column x_ready boolean not null default false,
-    add column o_ready boolean not null default false,
-    add column starter text not null default 'x' check (starter in ('x', 'o')),
-    add column round_no integer not null default 1,
-    add column version integer not null default 0,
-    add column x_last_request uuid,
-    add column o_last_request uuid,
-    add column end_reason text;
+add column x_name text not null default 'Player X',
+add column o_name text,
+add column x_ready boolean not null default false,
+add column o_ready boolean not null default false,
+add column starter text not null default 'x' check (starter in ('x', 'o')),
+add column round_no integer not null default 1,
+add column version integer not null default 0,
+add column x_last_request uuid,
+add column o_last_request uuid,
+add column end_reason text;
 
 create function public.gg_create_room(p_name text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -268,18 +268,38 @@ $$;
 
 -- Retire the earlier lobby-only entry points after installing the named versions.
 revoke all on function public.gg_create_room() from public, anon, authenticated;
-revoke all on function public.gg_join_room(text) from public, anon, authenticated;
-revoke all on function public.gg_locked_room(text) from public, anon, authenticated;
-revoke all on function public.gg_create_room(text) from public, anon, authenticated;
-revoke all on function public.gg_join_room(text, text) from public, anon, authenticated;
-revoke all on function public.gg_ready_room(text) from public, anon, authenticated;
-revoke all on function public.gg_make_move(text, integer, integer, uuid) from public, anon, authenticated;
-revoke all on function public.gg_rematch(text, integer) from public, anon, authenticated;
-revoke all on function public.gg_leave_room(text, integer) from public, anon, authenticated;
+revoke all on function public.gg_join_room(text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_locked_room(text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_create_room(text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_join_room(text, text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_ready_room(text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_make_move(
+    text, integer, integer, uuid
+) from public,
+anon,
+authenticated;
+revoke all on function public.gg_rematch(text, integer) from public,
+anon,
+authenticated;
+revoke all on function public.gg_leave_room(text, integer) from public,
+anon,
+authenticated;
 grant execute on function public.gg_create_room(text) to authenticated;
 grant execute on function public.gg_join_room(text, text) to authenticated;
 grant execute on function public.gg_ready_room(text) to authenticated;
-grant execute on function public.gg_make_move(text, integer, integer, uuid) to authenticated;
+grant execute on function public.gg_make_move(
+    text, integer, integer, uuid
+) to authenticated;
 grant execute on function public.gg_rematch(text, integer) to authenticated;
 grant execute on function public.gg_leave_room(text, integer) to authenticated;
 notify pgrst, 'reload schema';

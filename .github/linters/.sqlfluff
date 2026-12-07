@@ -1,3 +1,8 @@
 [sqlfluff]
 dialect = postgres
 large_file_skip_byte_limit = 50000
+max_line_length = 120
+
+[sqlfluff:rules:references.keywords]
+# The existing room and history API exposes mode as a column.
+ignore_words = mode

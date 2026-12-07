@@ -2,20 +2,24 @@
 begin;
 
 alter table public."Games"
-    add column mode text not null default 'classic' check (mode in ('classic', 'blitz')),
-    add column turn_seconds integer not null default 0 check (turn_seconds in (0, 15, 30, 60)),
-    add column turn_deadline timestamptz,
-    add column state_counts jsonb not null default '{}',
-    add column x_seen timestamptz,
-    add column o_seen timestamptz,
-    add column rematch_closed boolean not null default false;
+add column mode text not null default 'classic' check (
+    mode in ('classic', 'blitz')
+),
+add column turn_seconds integer not null default 0 check (
+    turn_seconds in (0, 15, 30, 60)
+),
+add column turn_deadline timestamptz,
+add column state_counts jsonb not null default '{}',
+add column x_seen timestamptz,
+add column o_seen timestamptz,
+add column rematch_closed boolean not null default false;
 
 -- Give any Classic match already in progress a full grace period after upgrade.
 update public."Games" set x_seen = clock_timestamp(), o_seen = clock_timestamp()
-    where status = 'active';
+where status = 'active';
 
 create table public.gg_queue (
-    player_id uuid primary key references auth.users(id) on delete cascade,
+    player_id uuid primary key references auth.users (id) on delete cascade,
     player_name text not null,
     mode text not null check (mode in ('classic', 'blitz')),
     joined_at timestamptz not null default clock_timestamp(),
@@ -24,7 +28,7 @@ create table public.gg_queue (
 create index gg_queue_pairing on public.gg_queue (mode, joined_at);
 
 create table public.gg_join_limits (
-    player_id uuid primary key references auth.users(id) on delete cascade,
+    player_id uuid primary key references auth.users (id) on delete cascade,
     window_start timestamptz not null,
     attempts integer not null
 );
@@ -49,7 +53,7 @@ alter table public.gg_queue enable row level security;
 alter table public.gg_join_limits enable row level security;
 alter table public.gg_history enable row level security;
 revoke all on public.gg_queue, public.gg_join_limits, public.gg_history
-    from public, anon, authenticated;
+from public, anon, authenticated;
 
 create function public.gg_save_result() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -70,16 +74,27 @@ end;
 $$;
 
 create trigger gg_save_result after update of status on public."Games"
-    for each row execute function public.gg_save_result();
+for each row execute function public.gg_save_result();
 
-insert into public.gg_history (
-    room_code, round_no, mode, x_player_id, o_player_id, x_name, o_name,
-    winner, end_reason, move_count
-)
-select room_code, round_no, mode, x_player_id, o_player_id, x_name,
-    coalesce(o_name, 'Player O'), winner, coalesce(end_reason, 'draw'), move_count
+insert into
+    public.gg_history (
+        room_code, round_no, mode, x_player_id, o_player_id, x_name, o_name,
+        winner, end_reason, move_count
+    )
+select
+    room_code,
+    round_no,
+    mode,
+    x_player_id,
+    o_player_id,
+    x_name,
+    coalesce(o_name, 'Player O') as o_name,
+    winner,
+    coalesce(end_reason, 'draw') as end_reason,
+    move_count
 from public."Games"
-where status = 'finished' and x_player_id is not null and o_player_id is not null;
+where
+    status = 'finished' and x_player_id is not null and o_player_id is not null;
 
 -- Short membership transactions share a lock so queue pairing and private joins
 -- cannot give a guest two rooms. Moves use a separate lock on just their game row.
@@ -199,7 +214,9 @@ end;
 $$;
 
 -- Preserve the host’s waiting room so a retry returns the original code.
-create or replace function public.gg_create_room(p_name text, p_mode text, p_seconds integer) returns jsonb
+create or replace function public.gg_create_room(
+    p_name text, p_mode text, p_seconds integer
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     player uuid := auth.uid();
@@ -248,7 +265,9 @@ end;
 $$;
 
 -- Claim O while holding the same membership and room locks as other seat updates.
-create or replace function public.gg_join_room_unlimited(p_code text, p_name text) returns jsonb
+create or replace function public.gg_join_room_unlimited(
+    p_code text, p_name text
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     player uuid := auth.uid();
@@ -406,7 +425,9 @@ end;
 $$;
 
 -- Keep the same settings and switch the starting mark when both players agree.
-create or replace function public.gg_rematch(p_code text, p_round integer) returns jsonb
+create or replace function public.gg_rematch(
+    p_code text, p_round integer
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     game public."Games";
@@ -463,7 +484,9 @@ end;
 $$;
 
 -- Release a lobby seat or record departure from the current round.
-create or replace function public.gg_leave_room(p_code text, p_round integer) returns jsonb
+create or replace function public.gg_leave_room(
+    p_code text, p_round integer
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     game public."Games" := public.gg_locked_room(p_code);
@@ -508,7 +531,9 @@ language sql security definer set search_path = '' as $$
 $$;
 
 -- Return expected failures as data so unsuccessful guesses still count.
-create or replace function public.gg_join_room(p_code text, p_name text) returns jsonb
+create or replace function public.gg_join_room(
+    p_code text, p_name text
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     player uuid := auth.uid();
@@ -568,7 +593,9 @@ $$;
 
 -- A single atomic request renews the caller's queue lease and pairs the oldest
 -- live opponent in the same mode. Polling and cancellation use the same lock.
-create function public.gg_quick_match(p_name text, p_mode text, p_cancel boolean)
+create function public.gg_quick_match(
+    p_name text, p_mode text, p_cancel boolean
+)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
     player uuid := auth.uid();
@@ -648,13 +675,19 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 revoke all on function public.gg_membership_lock(), public.gg_save_result(),
-    public.gg_require_available(uuid, text, boolean), public.gg_state_key(public."Games"),
-    public.gg_finish_action(public."Games", timestamptz),
-    public.gg_join_room_unlimited(text, text), public.gg_create_room(text, text, integer),
-    public.gg_quick_match(text, text, boolean), public.gg_current_room(), public.gg_match_history()
-    from public, anon, authenticated;
+public.gg_require_available(uuid, text, boolean),
+public.gg_state_key(public."Games"),
+public.gg_finish_action(public."Games", timestamptz),
+public.gg_join_room_unlimited(text, text),
+public.gg_create_room(text, text, integer),
+public.gg_quick_match(text, text, boolean),
+public.gg_current_room(),
+public.gg_match_history()
+from public, anon, authenticated;
 grant execute on function public.gg_create_room(text, text, integer),
-    public.gg_quick_match(text, text, boolean), public.gg_current_room(), public.gg_match_history()
-    to authenticated;
+public.gg_quick_match(text, text, boolean),
+public.gg_current_room(),
+public.gg_match_history()
+to authenticated;
 notify pgrst, 'reload schema';
 commit;

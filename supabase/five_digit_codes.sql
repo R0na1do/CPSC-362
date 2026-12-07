@@ -42,7 +42,9 @@ begin
 end;
 $$;
 
-create or replace function public.gg_join_room(p_code text, p_name text) returns jsonb
+create or replace function public.gg_join_room(
+    p_code text, p_name text
+) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
     player uuid := auth.uid();

@@ -33,66 +33,106 @@ $$;
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '', true);
-select pg_temp.expect_error('select public.gg_create_room(''Host'')', 'SIGN_IN_REQUIRED');
+select
+    pg_temp.expect_error(
+        'select public.gg_create_room(''Host'')', 'SIGN_IN_REQUIRED'
+    );
 
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
-select set_config('test.room', public.gg_create_room('Host')->>'room_code', true);
+select
+    set_config(
+        'request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true
+    );
+select
+    set_config(
+        'test.room', public.gg_create_room('Host') ->> 'room_code', true
+    );
 select pg_temp.check_result(
-    public.gg_create_room('Host')->>'room_code' = current_setting('test.room'),
+    public.gg_create_room('Host') ->> 'room_code'
+    = current_setting('test.room'),
     'repeated create returns the same waiting room'
 );
 select pg_temp.check_result(
-    public.gg_get_room(current_setting('test.room'))->>'x_player_id'
-        = '00000000-0000-0000-0000-000000000001',
+    public.gg_get_room(current_setting('test.room')) ->> 'x_player_id'
+    = '00000000-0000-0000-0000-000000000001',
     'host receives X'
 );
 select public.gg_join_room(current_setting('test.room'), 'Guest');
 select pg_temp.check_result(
-    public.gg_get_room(current_setting('test.room'))->>'o_player_id' is null,
+    public.gg_get_room(current_setting('test.room')) ->> 'o_player_id' is null,
     'host cannot fill both seats'
 );
 select pg_temp.expect_error(
     'update public."Games" set o_player_id = auth.uid()', 'permission denied'
 );
 select pg_temp.expect_error(
-    'insert into public."Games" (room_code) values (''FAKECODE'')', 'permission denied'
+    'insert into public."Games" (room_code) values (''FAKECODE'')',
+    'permission denied'
 );
 
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true);
-select pg_temp.check_result((select count(*) = 0 from public."Games"), 'outsider RLS read');
+select
+    set_config(
+        'request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true
+    );
+select
+    pg_temp.check_result(
+        (select count(*) = 0 from public."Games"), 'outsider RLS read'
+    );
 select pg_temp.expect_error(
-    'select public.gg_get_room(current_setting(''test.room''))', 'ROOM_NOT_FOUND'
+    'select public.gg_get_room(current_setting(''test.room''))',
+    'ROOM_NOT_FOUND'
 );
-select pg_temp.expect_error('select public.gg_join_room(''BAD'', ''Guest'')', 'INVALID_ROOM_CODE');
-select pg_temp.expect_error('select public.gg_join_room(''FFFFFFFF'', ''Guest'')', 'ROOM_NOT_FOUND');
+select
+    pg_temp.expect_error(
+        'select public.gg_join_room(''BAD'', ''Guest'')', 'INVALID_ROOM_CODE'
+    );
+select
+    pg_temp.expect_error(
+        'select public.gg_join_room(''FFFFFFFF'', ''Guest'')', 'ROOM_NOT_FOUND'
+    );
 select pg_temp.check_result(
-    public.gg_join_room(lower(current_setting('test.room')), 'Guest')->>'o_player_id'
-        = '00000000-0000-0000-0000-000000000002',
+    public.gg_join_room(lower(current_setting('test.room')), 'Guest')
+    ->> 'o_player_id'
+    = '00000000-0000-0000-0000-000000000002',
     'join assigns O to the authenticated caller'
 );
 select pg_temp.check_result(
-    public.gg_join_room(current_setting('test.room'), 'Guest')->>'o_player_id'
-        = '00000000-0000-0000-0000-000000000002',
+    public.gg_join_room(current_setting('test.room'), 'Guest') ->> 'o_player_id'
+    = '00000000-0000-0000-0000-000000000002',
     'repeat join keeps the same seat'
 );
-select pg_temp.check_result((select count(*) = 1 from public."Games"), 'guest can read room');
+select
+    pg_temp.check_result(
+        (select count(*) = 1 from public."Games"), 'guest can read room'
+    );
 
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
+select
+    set_config(
+        'request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true
+    );
 select pg_temp.expect_error(
-    'select public.gg_join_room(current_setting(''test.room''), ''Guest'')', 'ROOM_FULL'
+    'select public.gg_join_room(current_setting(''test.room''), ''Guest'')',
+    'ROOM_FULL'
 );
-select pg_temp.check_result((select count(*) = 0 from public."Games"), 'third player cannot read');
+select
+    pg_temp.check_result(
+        (select count(*) = 0 from public."Games"), 'third player cannot read'
+    );
 
 reset role;
-update public."Games" set status = 'active' where room_code = current_setting('test.room');
+update public."Games" set status = 'active'
+where room_code = current_setting('test.room');
 set local role authenticated;
 select pg_temp.expect_error(
-    'select public.gg_join_room(current_setting(''test.room''), ''Guest'')', 'ROOM_NOT_WAITING'
+    'select public.gg_join_room(current_setting(''test.room''), ''Guest'')',
+    'ROOM_NOT_WAITING'
 );
 
 reset role;
 set local role anon;
-select pg_temp.expect_error('select public.gg_create_room(''Host'')', 'permission denied');
+select
+    pg_temp.expect_error(
+        'select public.gg_create_room(''Host'')', 'permission denied'
+    );
 select pg_temp.expect_error('select * from public."Games"', 'permission denied');
 reset role;
 
@@ -272,25 +312,41 @@ begin
 end;
 $$;
 insert into public."Games" (room_code, x_player_id, board)
-values ('ABCDE123', '00000000-0000-0000-0000-000000000001',
-        '["", "", "", "", "", "", "", "", ""]'::jsonb);
+values (
+    'ABCDE123', '00000000-0000-0000-0000-000000000001',
+    '["", "", "", "", "", "", "", "", ""]'::jsonb
+);
 create trigger force_code_collision before insert on public."Games"
-    for each row execute function pg_temp.force_one_collision();
+for each row execute function pg_temp.force_one_collision();
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
-select set_config('test.new_room', public.gg_create_room('Code Test')->>'room_code', true);
+select
+    set_config(
+        'request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true
+    );
+select
+    set_config(
+        'test.new_room',
+        public.gg_create_room('Code Test') ->> 'room_code',
+        true
+    );
 select pg_temp.check_result(
-    current_setting('test.new_room') ~ '^[0-9]{5}$', 'new codes contain exactly five digits'
+    current_setting('test.new_room') ~ '^[0-9]{5}$',
+    'new codes contain exactly five digits'
 );
 reset role;
 select pg_temp.check_result(
-    (select attempts = 2 from code_retry_count), 'code collision retries without replacing room'
+    (select attempts = 2 from code_retry_count),
+    'code collision retries without replacing room'
 );
 drop trigger force_code_collision on public."Games";
 set local role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true);
+select
+    set_config(
+        'request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true
+    );
 select pg_temp.check_result(
-    public.gg_join_room('abcde123', 'Legacy Guest')->>'room_code' = 'ABCDE123',
+    public.gg_join_room('abcde123', 'Legacy Guest') ->> 'room_code'
+    = 'ABCDE123',
     'existing eight-character rooms still work'
 );
 reset role;

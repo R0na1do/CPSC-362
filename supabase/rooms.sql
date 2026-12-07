@@ -17,17 +17,17 @@ end;
 $$;
 
 alter table public."Games"
-    add column x_player_id uuid references auth.users(id),
-    add column o_player_id uuid references auth.users(id),
-    add constraint games_different_players check (x_player_id <> o_player_id);
+add column x_player_id uuid references auth.users (id),
+add column o_player_id uuid references auth.users (id),
+add constraint games_different_players check (x_player_id <> o_player_id);
 
 alter table public."Games" enable row level security;
 revoke all on public."Games" from public, anon, authenticated;
 grant select on public."Games" to authenticated;
 
 create policy games_participant_read on public."Games"
-    for select to authenticated
-    using (auth.uid() = x_player_id or auth.uid() = o_player_id);
+for select to authenticated
+using (auth.uid() = x_player_id or auth.uid() = o_player_id);
 
 -- Seat writes go through these functions, not direct browser updates.
 create function public.gg_create_room() returns jsonb
@@ -119,8 +119,12 @@ end;
 $$;
 
 revoke all on function public.gg_create_room() from public, anon, authenticated;
-revoke all on function public.gg_join_room(text) from public, anon, authenticated;
-revoke all on function public.gg_get_room(text) from public, anon, authenticated;
+revoke all on function public.gg_join_room(text) from public,
+anon,
+authenticated;
+revoke all on function public.gg_get_room(text) from public,
+anon,
+authenticated;
 grant execute on function public.gg_create_room() to authenticated;
 grant execute on function public.gg_join_room(text) to authenticated;
 grant execute on function public.gg_get_room(text) to authenticated;
