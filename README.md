@@ -52,6 +52,14 @@ account or connection.
 
 ## Connect the team's Supabase project
 
+The shared backend is the CPSC-362 project in the MightyMoFan1 Supabase
+organization.
+
+All team members must use this same Supabase project URL and publishable key.
+Each developer generates their own local storage secret.
+
+Never commit private environment files, database passwords, or secret API keys.
+
 The team database uses the existing `public."Games"` table. Follow the
 [migration and verification steps](docs/testing.md#upgrade-the-team-database)
 before starting this version for online play.
@@ -124,3 +132,26 @@ This is a classroom release. Online production hosting is outside the current
 setup. If the team's Supabase project requires CAPTCHA for anonymous sign-in,
 keep it enabled. The current guest screen has no CAPTCHA widget. Use same-screen
 play for a demo while that integration is pending.
+
+## Live acceptance testing
+
+Testing was completed on December 7, 2026, using the team's shared Supabase
+project and independent Chrome browser sessions.
+
+| Feature tested            | Result |
+| ------------------------- | ------ |
+| Guest authentication      | Passed |
+| Private multiplayer rooms | Passed |
+| Online Classic            | Passed |
+| Winning detection         | Passed |
+| Rematch                   | Passed |
+| Session recovery          | Passed |
+| Match history             | Passed |
+| Local Blitz               | Passed |
+| Online Blitz              | Passed |
+| Turn expiration           | Passed |
+| Quick Match               | Passed |
+| Disconnect handling       | Passed |
+
+All 50 Python unit tests also passed locally. The application runs locally while
+Supabase hosts authentication and multiplayer data.
