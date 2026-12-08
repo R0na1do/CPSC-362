@@ -56,7 +56,7 @@ The shared backend is the CPSC-362 project in the MightyMoFan1 Supabase
 organization.
 
 All team members must use this same Supabase project URL and publishable key.
-Each developer generates their own local storage secret.
+Each developer generates a unique session secret.
 
 Never commit private environment files, database passwords, or secret API keys.
 
