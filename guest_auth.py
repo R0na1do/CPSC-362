@@ -11,8 +11,12 @@ class GuestSignInError(Exception):
 
 def create_guest_client(url, key):
     """Create a separate client whose session stays in server memory."""
-    # pylint: disable=import-outside-toplevel
+    # The standalone lint environment may resolve the SQL migration directory
+    # instead of the installed SDK. Verify the actual import during runtime setup.
+    # pylint: disable=import-outside-toplevel,no-name-in-module
     from supabase import ClientOptions, create_client
+
+    # pylint: enable=import-outside-toplevel,no-name-in-module
 
     return create_client(
         url,

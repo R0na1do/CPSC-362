@@ -1,0 +1,10 @@
+{
+  "threshold": 0,
+  "gitignore": true,
+  "ignore": [
+    "**/supabase/rooms.sql",
+    "**/supabase/online_classic.sql",
+    "**/supabase/five_digit_codes.sql",
+    "**/tests/rooms.sql"
+  ]
+}

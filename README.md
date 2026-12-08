@@ -15,6 +15,16 @@ the third occurrence of the same board, next player, and piece order, or after
 100 actions. Placements and timeouts both count as actions. A winning move takes
 priority.
 
+## Project overview
+
+- **Local play:** Classic and Blitz run without an account or database.
+- **Online play:** Guest authentication, private rooms, Quick Match, timers,
+  recovery, rematches, and recent match history.
+- **Architecture:** NiceGUI handles the interface, Python handles local rules
+  and RPC requests, and PostgreSQL enforces online game rules.
+- **Hosting:** GitHub stores the source; Supabase hosts the online data and
+  authentication. The NiceGUI server runs locally.
+
 ## Run locally
 
 Use Python 3.12 and open a terminal in this repository.
@@ -98,6 +108,13 @@ shared transaction lock so a guest cannot be paired twice or claim a second
 seat. Result history is written in the same transaction as round completion.
 
 ## Verification and presentation
+
+GitHub Actions runs Python unit tests and disposable PostgreSQL regression
+tests. The lint workflow checks code style, duplication, SQL, and dependencies.
+Historical migrations and their baseline SQL regression suite are excluded from
+duplication detection because they preserve earlier schema versions; the active
+release migration and application remain checked. Hosted acceptance testing is
+separate from automated tests.
 
 - [Testing and database setup](docs/testing.md)
 - [Presentation walkthrough and speaker notes](docs/demo.md)
