@@ -25,7 +25,8 @@ create table public.gg_queue (
     joined_at timestamptz not null default clock_timestamp(),
     seen_at timestamptz not null default clock_timestamp()
 );
-create index gg_queue_pairing on public.gg_queue (mode, joined_at);
+-- This new table is empty and the migration runs inside a transaction.
+create index gg_queue_pairing on public.gg_queue (mode, joined_at); -- noqa: PG01
 
 create table public.gg_join_limits (
     player_id uuid primary key references auth.users (id) on delete cascade,
@@ -77,10 +78,10 @@ create trigger gg_save_result after update of status on public."Games"
 for each row execute function public.gg_save_result();
 
 insert into
-    public.gg_history (
-        room_code, round_no, mode, x_player_id, o_player_id, x_name, o_name,
-        winner, end_reason, move_count
-    )
+public.gg_history (
+    room_code, round_no, mode, x_player_id, o_player_id, x_name, o_name,
+    winner, end_reason, move_count
+)
 select
     room_code,
     round_no,

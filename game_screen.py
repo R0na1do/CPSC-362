@@ -1,15 +1,21 @@
 """Local Classic and Blitz screens with optional guest sign-in."""
 
+# The screen coordinator groups the local and online flows for the same page.
+# pylint: disable=too-many-lines
+
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from math import ceil
 from time import monotonic
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from nicegui import app, run, ui
 
 from game_engine import BlitzGame, ClassicGame
+from game_styles import PAGE_CSS
 from guest_auth import (
     GuestSignInError,
     restore_guest,
@@ -45,338 +51,30 @@ TIMER_OPTIONS = {
     60: "60 seconds",
 }
 
-PAGE_CSS = """
-body {
-    min-height: 100vh;
-    background:
-        radial-gradient(ellipse at 12% 5%, rgba(231, 30, 145, .22), transparent 34rem),
-        radial-gradient(ellipse at 88% 82%, rgba(0, 200, 255, .17), transparent 34rem),
-        repeating-linear-gradient(
-            0deg, transparent 0 47px, rgba(255,255,255,.025) 48px
-        ),
-        repeating-linear-gradient(
-            90deg, transparent 0 47px, rgba(255,255,255,.025) 48px
-        ),
-        #08090d;
-    color: #f8fafc;
-    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-}
 
-.arcade-shell {
-    display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
-    align-items: start;
-    gap: 24px;
-    width: 100%;
-    max-width: 1140px;
-    margin: 0 auto;
-    padding: 16px;
-}
+class RoomOptions(TypedDict, total=False):
+    """Optional values supplied by room controls."""
 
-.arcade-header, .screen-content {
-    width: 100%;
-    min-width: 0;
-    gap: 12px;
-}
-
-.menu-grid, .player-names {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    width: 100%;
-}
-
-.menu-grid { grid-template-columns: 1fr; gap: 12px; }
-.menu-card { padding: 16px; gap: 10px; }
-.mode-card.room-card { border-left-color: #ffe14a; }
-
-.match-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 210px;
-    gap: 20px;
-    align-items: start;
-    width: 100%;
-}
-
-.match-board-area, .match-controls {
-    width: 100%;
-    min-width: 0;
-    align-items: center;
-    gap: 12px;
-}
-
-.color-picker {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 8px;
-    width: 100%;
-}
-
-.color-picker > :first-child {
-    grid-column: 1 / -1;
-}
-
-.arcade-shell .q-btn {
-    min-height: 44px;
-}
-
-.guest-panel {
-    padding: 16px;
-    font-size: 13px;
-}
-
-.brand-art {
-    width: 100%;
-    max-height: 135px;
-    object-fit: contain;
-    filter: drop-shadow(0 0 28px rgba(0, 217, 255, .14));
-}
-
-.arcade-kicker {
-    color: #cbd5e1;
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: .28em;
-    text-transform: uppercase;
-}
-
-.graffiti-heading {
-    font-family: Impact, "Arial Black", sans-serif;
-    font-size: clamp(26px, 4vw, 36px);
-    font-weight: 900;
-    font-style: italic;
-    letter-spacing: .04em;
-    color: #ffe14a;
-    text-shadow: 3px 3px #f12e9b, 6px 6px #11131a;
-    text-align: center;
-    text-transform: uppercase;
-}
-
-.arcade-panel {
-    width: 100%;
-    padding: 18px;
-    border: 1px solid rgba(255, 255, 255, .18);
-    border-radius: 16px;
-    background: linear-gradient(145deg, rgba(24, 27, 38, .97), rgba(10, 12, 18, .98));
-    box-shadow: 0 20px 70px rgba(0, 0, 0, .42), inset 0 1px rgba(255,255,255,.08);
-}
-
-.mode-card {
-    border-left: 4px solid #20dfff;
-}
-
-.mode-card.blitz-card {
-    border-left-color: #ff35a8;
-}
-
-.game-board {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 9px;
-    width: 100%;
-    max-width: min(400px, calc(100dvh - 180px));
-    margin: 0 auto;
-    padding: 10px;
-    border: 3px solid rgba(255,255,255,.82);
-    border-radius: 13px;
-    background: #101117;
-    box-shadow: 0 0 0 4px rgba(241, 46, 155, .24), 0 0 32px rgba(32, 223, 255, .14);
-}
-
-.game-cell {
-    width: 100%;
-    aspect-ratio: 1;
-    min-width: 0;
-    font-family: Impact, "Arial Black", sans-serif;
-    font-size: clamp(42px, 10vw, 76px);
-    font-weight: 900;
-    line-height: 1;
-    padding: 0;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid rgba(255,255,255,.17);
-    border-radius: 7px;
-    background: linear-gradient(145deg, rgba(37, 39, 50, .7), rgba(12, 13, 18, .86));
-    transition: transform 140ms ease, background 140ms ease, box-shadow 140ms ease;
-}
-
-.game-cell:not([disabled]):hover {
-    transform: scale(.96) rotate(-1deg);
-    background: rgba(255,255,255,.09);
-    box-shadow: inset 0 0 16px rgba(255,255,255,.08);
-}
-
-.game-cell[disabled] {
-    opacity: 1 !important;
-}
-
-.online-board { max-width: clamp(200px, calc(100dvh - 330px), 320px); }
-.room-message:empty { display: none; }
-.online-player-names {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    width: 100%;
-}
-
-.mark-pink { color: #ff35a8 !important; text-shadow: 0 0 20px rgba(255,53,168,.65); }
-.mark-cyan { color: #20dfff !important; text-shadow: 0 0 20px rgba(32,223,255,.65); }
-.mark-lime { color: #b9ff3b !important; text-shadow: 0 0 20px rgba(185,255,59,.62); }
-.mark-yellow { color: #ffe14a !important; text-shadow: 0 0 20px rgba(255,225,74,.62); }
-.mark-violet { color: #b477ff !important; text-shadow: 0 0 20px rgba(180,119,255,.62); }
-.mark-orange { color: #ff8a35 !important; text-shadow: 0 0 20px rgba(255,138,53,.62); }
-
-.player-badge {
-    min-width: 0;
-    padding: 10px 14px;
-    border: 1px solid currentColor;
-    border-radius: 10px;
-    background: rgba(255,255,255,.045);
-    font-weight: 900;
-    box-shadow: 0 0 18px currentColor;
-}
-
-.timer-panel {
-    width: min(100%, 470px);
-    border: 1px solid rgba(255,255,255,.18);
-    border-radius: 14px;
-    background: rgba(8, 9, 14, .8);
-    padding: 14px 18px;
-}
-
-.timer-number {
-    font-family: "SFMono-Regular", Consolas, monospace;
-    font-size: clamp(32px, 8vw, 48px);
-    font-weight: 900;
-    line-height: 1;
-    color: #f8fafc;
-    text-shadow: 0 0 18px currentColor;
-}
-
-.timer-urgent {
-    color: #ff4b6e !important;
-    animation: clock-pulse .55s ease-in-out infinite alternate;
-}
-
-.timer-track {
-    height: 8px;
-    width: 100%;
-    overflow: hidden;
-    border-radius: 99px;
-    background: rgba(255,255,255,.12);
-}
-
-.timer-fill {
-    height: 100%;
-    border-radius: inherit;
-    transition: width 180ms linear, background-color 180ms ease;
-}
-
-.color-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border: 1px solid rgba(255,255,255,.16);
-    border-radius: 9px;
-    padding: 9px 12px;
-    background: rgba(255,255,255,.04);
-}
-
-.color-swatch {
-    min-width: 0;
-    min-height: 44px;
-    border: 2px solid rgba(255,255,255,.2);
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 900;
-    text-transform: uppercase;
-    transition: transform 120ms ease, box-shadow 120ms ease;
-}
-
-.color-swatch:hover { transform: translateY(-2px); }
-.color-swatch-selected { outline: 3px solid #fff; outline-offset: 2px; }
-
-.winning-cell {
-    border-color: #facc15;
-    background: #3c3415;
-}
-
-.oldest-piece {
-    outline: 3px dashed #ffe14a;
-    outline-offset: -6px;
-    box-shadow: inset 0 0 18px rgba(255, 225, 74, .24), 0 0 12px rgba(255,225,74,.22);
-}
-
-.victory-icon {
-    font-size: 72px;
-    animation: trophy-arrive 400ms ease-out;
-}
-
-@keyframes trophy-arrive {
-    from { transform: scale(0.7); opacity: 0; }
-    to { transform: scale(1); opacity: 1; }
-}
-
-@keyframes clock-pulse {
-    from { transform: scale(1); }
-    to { transform: scale(1.08); }
-}
-
-@media (max-width: 900px) {
-    .nicegui-content { padding: 8px; }
-    .arcade-shell { grid-template-columns: 1fr; gap: 12px; padding: 0; }
-    .arcade-header {
-        display: grid;
-        grid-template-columns: 120px minmax(0, 1fr);
-        align-items: center;
-        gap: 12px;
-    }
-    .arcade-header > .arcade-kicker { display: none; }
-    .brand-art { max-height: 90px; }
-    .guest-panel { padding: 10px; }
-    .match-layout { grid-template-columns: minmax(0, 1fr) 190px; }
-}
-
-@media (max-width: 600px) {
-    .arcade-shell { padding-bottom: env(safe-area-inset-bottom, 0px); }
-    .menu-grid, .match-layout, .player-names { grid-template-columns: 1fr; }
-    .menu-grid, .match-layout { gap: 12px; }
-    .arcade-panel { padding: 14px; }
-    .guest-panel { padding: 10px; }
-    .game-board { max-width: min(360px, calc(100dvh - 360px)); }
-    .game-board { gap: 6px; padding: 7px; }
-    .game-cell { font-size: clamp(28px, 9vw, 48px); min-height: 44px; }
-    .game-board.online-board { max-width: clamp(180px, calc(100dvh - 420px), 280px); }
-    .online-controls {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-    }
-    .online-note { grid-column: 1 / -1; }
-    .match-board-area .graffiti-heading { font-size: 22px; line-height: 1.3; }
-    .player-badge { padding: 8px; font-size: 12px; }
-    .timer-panel { padding: 8px 12px; }
-    .timer-number { font-size: 28px; }
-    .victory-icon { font-size: 40px; }
-}
-
-.removed-online-cell {
-    animation: online-piece-removed .45s ease-out;
-}
-@keyframes online-piece-removed {
-    from { box-shadow: inset 0 0 1rem #ff35a8; }
-    to { box-shadow: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-        animation-duration: .01ms !important;
-        transition-duration: .01ms !important;
-    }
-}
-"""
+    name: str
+    cell: int | None
+    mode: str | None
+    seconds: int
 
 
-class ClassicGameScreen:
+@dataclass(frozen=True)
+class RoomRequest:
+    """A UI action and its associated room inputs."""
+
+    action: str
+    code: str = ""
+    name: str = ""
+    cell: int | None = None
+    mode: str | None = None
+    seconds: int = 0
+
+
+# NiceGUI keeps per-tab controls and state on the screen instance.
+class ClassicGameScreen:  # pylint: disable=too-many-instance-attributes
     """Build the local and online screens for one browser tab."""
 
     def __init__(self) -> None:
@@ -760,120 +458,120 @@ class ClassicGameScreen:
         ).classes("text-sm font-bold")
         with ui.element("div").classes("match-layout"):
             with ui.column().classes("match-board-area"):
-                with ui.element("div").classes("online-player-names"):
-                    for player in ("x", "o"):
-                        name = room.get(f"{player}_name") or "Waiting for player"
-                        ui.label(f"{player.upper()} · {name}").classes(
-                            "break-all "
-                            + ("mark-pink" if player == "x" else "mark-cyan")
-                        )
-                if room["status"] == "active":
-                    status = f"{room[room['turn'] + '_name']}'s turn · {room['turn'].upper()}"
-                elif room["status"] == "finished":
-                    status = (
-                        f"{room[room['winner'] + '_name']} wins!"
-                        if room["winner"]
-                        else "It's a draw!"
-                    )
-                elif room["status"] == "abandoned":
-                    status = (
-                        "Both players disconnected. No winner."
-                        if room.get("end_reason") == "disconnect_both"
-                        else "The host closed this room."
-                    )
-                else:
-                    status = "Both players must be ready to start."
-                ui.label(status).classes(
-                    "text-xl font-bold text-center break-all"
-                ).props('role="status" aria-live="polite"')
-                if room["status"] == "active" and room.get("turn_deadline"):
-                    self.online_clock = ui.label().classes(
-                        "text-lg font-bold tabular-nums"
-                    )
-                    self._update_online_clock()
-                expired = {
-                    room[f"{player}_moves"][0]
-                    for player in ("x", "o")
-                    if room.get("mode") == "blitz"
-                    and len(room.get(f"{player}_moves", [])) == 3
-                }
-                if expired and room["status"] == "active":
-                    ui.label(
-                        "Outlined marks disappear on that player's next placement."
-                    ).classes("online-note")
-                winning: set[int] = set()
-                if room["winner"] and room.get("end_reason") == "win":
-                    for line in ClassicGame.WINNING_LINES:
-                        if all(room["board"][cell] == room["winner"] for cell in line):
-                            winning.update(line)
-                with ui.element("div").classes("game-board online-board"):
-                    for cell, mark in enumerate(room["board"]):
-                        button = ui.button(
-                            mark.upper(),
-                            on_click=partial(self.update_room, "move", cell=cell),
-                            color=None,
-                        ).classes("game-cell")
-                        row, column = divmod(cell, 3)
-                        button.props(
-                            f'aria-label="Online row {row + 1}, column {column + 1}: '
-                            f'{mark.upper() or "empty"}"'
-                        )
-                        button.set_enabled(
-                            room["status"] == "active"
-                            and room["turn"] == seat
-                            and not mark
-                        )
-                        if mark:
-                            button.classes("mark-pink" if mark == "x" else "mark-cyan")
-                        if cell in expired and room["status"] == "active":
-                            button.classes("oldest-piece")
-                        if cell in self.removed_cells:
-                            button.classes("removed-online-cell")
-                        if cell in winning:
-                            button.classes("winning-cell")
-                        self.room_buttons.append(button)
+                self._show_online_players(room)
+                self._show_online_cells(room, seat)
             with ui.column().classes("match-controls online-controls"):
-                if room["status"] == "waiting":
-                    for player in ("x", "o"):
-                        state = "Ready" if room[f"{player}_ready"] else "Not ready"
-                        ui.label(f"{player.upper()}: {state}").classes("online-note")
-                    ready = ui.button(
-                        "READY", on_click=lambda: self.update_room("ready")
-                    )
-                    ready.set_enabled(
-                        room["o_player_id"] is not None and not room[f"{seat}_ready"]
-                    )
-                    self.room_buttons.append(ready)
-                elif room["status"] == "finished":
-                    reason = {
-                        "forfeit": "A player left the round.",
-                        "disconnect": "A player did not reconnect within 30 seconds.",
-                        "repetition": "The same full position occurred three times.",
-                        "action_limit": "The round reached 100 actions.",
-                    }.get(room.get("end_reason") or "")
-                    if reason:
-                        ui.label(reason).classes("online-note")
-                    if not room.get("rematch_closed"):
-                        ui.label("Both players must agree to a rematch.").classes(
-                            "online-note"
-                        )
-                        rematch = ui.button(
-                            "REMATCH", on_click=lambda: self.update_room("rematch")
-                        )
-                        rematch.set_enabled(not room[f"{seat}_ready"])
-                        self.room_buttons.append(rematch)
-                        if room[f"{seat}_ready"]:
-                            ui.label("Waiting for the other player to agree.").classes(
-                                "online-note"
-                            )
-                refresh = ui.button(
-                    "REFRESH ROOM", on_click=lambda: self.update_room("refresh")
+                self._show_online_controls(room, seat)
+
+    def _show_online_players(self, room: dict[str, Any]) -> None:
+        """Display both player names and the current match status."""
+        with ui.element("div").classes("online-player-names"):
+            for player in ("x", "o"):
+                name = room.get(f"{player}_name") or "Waiting for player"
+                ui.label(f"{player.upper()} · {name}").classes(
+                    "break-all " + ("mark-pink" if player == "x" else "mark-cyan")
                 )
-                self.room_buttons.append(refresh)
-                leave = ui.button("LEAVE ROOM", on_click=self.leave_dialog.open).props(
-                    "flat"
+        if room["status"] == "active":
+            status = f"{room[room['turn'] + '_name']}'s turn · {room['turn'].upper()}"
+        elif room["status"] == "finished":
+            status = (
+                f"{room[room['winner'] + '_name']} wins!"
+                if room["winner"]
+                else "It's a draw!"
+            )
+        elif room["status"] == "abandoned":
+            status = (
+                "Both players disconnected. No winner."
+                if room.get("end_reason") == "disconnect_both"
+                else "The host closed this room."
+            )
+        else:
+            status = "Both players must be ready to start."
+        ui.label(status).classes("text-xl font-bold text-center break-all").props(
+            'role="status" aria-live="polite"'
+        )
+
+    def _show_online_cells(self, room: dict[str, Any], seat: str) -> None:
+        """Render the timer and server-confirmed board."""
+        if room["status"] == "active" and room.get("turn_deadline"):
+            self.online_clock = ui.label().classes("text-lg font-bold tabular-nums")
+            self._update_online_clock()
+        expired = {
+            room[f"{player}_moves"][0]
+            for player in ("x", "o")
+            if room.get("mode") == "blitz" and len(room.get(f"{player}_moves", [])) == 3
+        }
+        if expired and room["status"] == "active":
+            ui.label(
+                "Outlined marks disappear on that player's next placement."
+            ).classes("online-note")
+        winning: set[int] = set()
+        if room["winner"] and room.get("end_reason") == "win":
+            for line in ClassicGame.WINNING_LINES:
+                if all(room["board"][cell] == room["winner"] for cell in line):
+                    winning.update(line)
+        with ui.element("div").classes("game-board online-board"):
+            for cell, mark in enumerate(room["board"]):
+                button = ui.button(
+                    mark.upper(),
+                    on_click=partial(self.update_room, "move", cell=cell),
+                    color=None,
+                ).classes("game-cell")
+                row, column = divmod(cell, 3)
+                button.props(
+                    f'aria-label="Online row {row + 1}, column {column + 1}: '
+                    f'{mark.upper() or "empty"}"'
                 )
-                self.room_buttons.append(leave)
+                button.set_enabled(
+                    room["status"] == "active" and room["turn"] == seat and not mark
+                )
+                if mark:
+                    button.classes("mark-pink" if mark == "x" else "mark-cyan")
+                if cell in expired and room["status"] == "active":
+                    button.classes("oldest-piece")
+                if cell in self.removed_cells:
+                    button.classes("removed-online-cell")
+                if cell in winning:
+                    button.classes("winning-cell")
+                self.room_buttons.append(button)
+
+    def _show_online_controls(self, room: dict[str, Any], seat: str) -> None:
+        """Show ready, rematch, refresh, and leave controls."""
+        if room["status"] == "waiting":
+            for player in ("x", "o"):
+                state = "Ready" if room[f"{player}_ready"] else "Not ready"
+                ui.label(f"{player.upper()}: {state}").classes("online-note")
+            ready = ui.button("READY", on_click=lambda: self.update_room("ready"))
+            ready.set_enabled(
+                room["o_player_id"] is not None and not room[f"{seat}_ready"]
+            )
+            self.room_buttons.append(ready)
+        elif room["status"] == "finished":
+            reason = {
+                "forfeit": "A player left the round.",
+                "disconnect": "A player did not reconnect within 30 seconds.",
+                "repetition": "The same full position occurred three times.",
+                "action_limit": "The round reached 100 actions.",
+            }.get(room.get("end_reason") or "")
+            if reason:
+                ui.label(reason).classes("online-note")
+            if not room.get("rematch_closed"):
+                ui.label("Both players must agree to a rematch.").classes("online-note")
+                rematch = ui.button(
+                    "REMATCH", on_click=lambda: self.update_room("rematch")
+                )
+                rematch.set_enabled(not room[f"{seat}_ready"])
+                self.room_buttons.append(rematch)
+                if room[f"{seat}_ready"]:
+                    ui.label("Waiting for the other player to agree.").classes(
+                        "online-note"
+                    )
+        refresh = ui.button(
+            "REFRESH ROOM", on_click=lambda: self.update_room("refresh")
+        )
+        self.room_buttons.append(refresh)
+        leave = ui.button("LEAVE ROOM", on_click=self.leave_dialog.open).props("flat")
+        self.room_buttons.append(leave)
 
     async def _confirm_online_leave(self) -> None:
         """Close the shared dialog and leave using the latest room snapshot."""
@@ -897,11 +595,9 @@ class ClassicGameScreen:
         self,
         action: str,
         code: str = "",
-        name: str = "",
-        cell=None,
-        quiet=False,
-        mode=None,
-        seconds=0,
+        *,
+        quiet: bool = False,
+        **options: Unpack[RoomOptions],
     ) -> None:
         """Serialize UI requests and attach moves to their rendered board version."""
         if quiet and self.room_busy:
@@ -910,13 +606,10 @@ class ClassicGameScreen:
         async with self.room_lock:
             if not self.lobby_open or (snapshot and self.room is None):
                 return
-            await self._send_room_request(
-                action, code, name, cell, quiet, snapshot, mode, seconds
-            )
+            request = RoomRequest(action, code, **options)
+            await self._send_room_request(request, snapshot, quiet=quiet)
 
-    async def _send_room_request(
-        self, action, code, name, cell, quiet, snapshot, mode, seconds
-    ):
+    async def _send_room_request(self, request: RoomRequest, snapshot, *, quiet: bool):
         """Send a command and redraw only when gameplay or navigation changes."""
         self.room_busy = True
         buttons = [(button, button.enabled) for button in self.room_buttons]
@@ -926,9 +619,7 @@ class ClassicGameScreen:
             self.room_status.set_text("Contacting Supabase...")
         changed = False
         try:
-            room = await self._dispatch_online_action(
-                action, code, name, cell, snapshot, mode, seconds
-            )
+            room = await self._dispatch_online_action(request, snapshot)
             if not self.lobby_open:
                 return
             self.room_status.set_text("")
@@ -943,22 +634,22 @@ class ClassicGameScreen:
             if not quiet:
                 for button, enabled in buttons:
                     button.set_enabled(enabled)
-        if changed or action == "history" and self.history is not None:
+        if changed or request.action == "history" and self.history is not None:
             self.show_lobby()
 
-    async def _dispatch_online_action(
-        self, action, code, name, cell, snapshot, mode, seconds
-    ):
+    async def _dispatch_online_action(self, request: RoomRequest, snapshot):
         """Map a UI action to its authenticated Supabase RPC adapter."""
         client = self.guest_client
+        action, name, mode = request.action, request.name, request.mode
         if action == "history":
             self.history = await run.io_bound(match_history, client)
             return None
         if action == "create":
-            room = await run.io_bound(create_room, client, name, mode, seconds)
-            self.online_mode, self.online_seconds = mode, seconds
+            mode = mode or self.online_mode
+            room = await run.io_bound(create_room, client, name, mode, request.seconds)
+            self.online_mode, self.online_seconds = mode, request.seconds
         elif action == "join":
-            room = await run.io_bound(join_room, client, code, name)
+            room = await run.io_bound(join_room, client, request.code, name)
         elif action in ("queue", "cancel"):
             room = await run.io_bound(
                 quick_match,
@@ -972,13 +663,14 @@ class ClassicGameScreen:
                 self.online_seconds = 30 if mode == "blitz" else 0
         else:
             room_code = snapshot["room_code"]
-            operation, args = {
+            operations: dict[str, tuple[Callable[..., Any], tuple[Any, ...]]] = {
                 "refresh": (get_room, ()),
                 "ready": (ready_room, ()),
-                "move": (move_room, (cell, snapshot["version"])),
+                "move": (move_room, (request.cell, snapshot["version"])),
                 "rematch": (rematch_room, (snapshot["round_no"],)),
                 "leave": (leave_room, (snapshot["round_no"],)),
-            }[action]
+            }
+            operation, args = operations[action]
             room = await run.io_bound(operation, client, room_code, *args)
             if action == "leave":
                 return None

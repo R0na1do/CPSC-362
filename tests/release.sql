@@ -1,9 +1,9 @@
 -- Run after release.sql against a disposable database. All test data rolls back.
 begin;
 insert into auth.users (id) values
-    ('00000000-0000-0000-0000-000000000001'),
-    ('00000000-0000-0000-0000-000000000002'),
-    ('00000000-0000-0000-0000-000000000003');
+('00000000-0000-0000-0000-000000000001'),
+('00000000-0000-0000-0000-000000000002'),
+('00000000-0000-0000-0000-000000000003');
 
 create function pg_temp.require(ok boolean, label text) returns void
 language plpgsql as $$
